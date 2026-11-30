@@ -29,11 +29,11 @@ export function scopeAppliesToProperty(propertyIds: string | null | undefined, p
 export const codeAppliesToProperty = scopeAppliesToProperty;
 
 /**
- * Optional date-range / allowed-weekday limits on a `DiscountCode` (DEC-035).
- * `validFrom`/`validUntil` are stay-night calendar dates (UTC midnight, see
- * src/lib/dates.ts) — inclusive on both ends. `allowedWeekdays` uses the same
- * 0=Sun…6=Sat convention as `PropertyRate.dayOfWeek`. Null/empty on any field
- * means that bound is not set.
+ * Optional date-range / allowed-weekday limits on a `DiscountCode` (DEC-035), plus the
+ * optional minimum-nights gate (DEC-038). `validFrom`/`validUntil` are stay-night
+ * calendar dates (UTC midnight, see src/lib/dates.ts) — inclusive on both ends.
+ * `allowedWeekdays` uses the same 0=Sun…6=Sat convention as `PropertyRate.dayOfWeek`.
+ * Null/empty on any field means that bound is not set.
  */
 export interface DiscountLimits {
   type: string; // "fixed" | "percentage"
@@ -44,6 +44,12 @@ export interface DiscountLimits {
   validFrom?: Date | string | null;
   validUntil?: Date | string | null;
   allowedWeekdays?: number[] | null;
+  /**
+   * Minimum stay length in nights (DEC-038). This is a gate on the WHOLE stay, checked
+   * before the DEC-035 per-night mixed-stay rule — unlike `validFrom`/`validUntil`/
+   * `allowedWeekdays`, it never produces a partial discount. null/unset = no minimum.
+   */
+  minNights?: number | null;
 }
 
 interface NightForDiscount {
@@ -109,15 +115,23 @@ function formatDateRangePart(validFrom?: Date | string | null, validUntil?: Date
   return "";
 }
 
-/** Short admin-facing summary, e.g. "Sun–Thu, until 18 Dec 2026" or "No date/day limits". */
-export function describeDiscountLimits(limits: Pick<DiscountLimits, "validFrom" | "validUntil" | "allowedWeekdays">): string {
+function formatMinNightsPart(minNights: number): string {
+  return `min ${minNights} night${minNights === 1 ? "" : "s"}`;
+}
+
+/** Short admin-facing summary, e.g. "Sun–Thu, until 18 Dec 2026, min 7 nights" or "No date/day limits". */
+export function describeDiscountLimits(
+  limits: Pick<DiscountLimits, "validFrom" | "validUntil" | "allowedWeekdays" | "minNights">
+): string {
   const weekdays = limits.allowedWeekdays ?? [];
   const hasWeekday = weekdays.length > 0;
   const hasDate = !!(limits.validFrom || limits.validUntil);
-  if (!hasWeekday && !hasDate) return "No date/day limits";
+  const hasMinNights = !!limits.minNights;
+  if (!hasWeekday && !hasDate && !hasMinNights) return "No date/day limits";
   const parts: string[] = [];
   if (hasWeekday) parts.push(formatWeekdayList(weekdays, { abbr: true }));
   if (hasDate) parts.push(formatDateRangePart(limits.validFrom, limits.validUntil));
+  if (hasMinNights) parts.push(formatMinNightsPart(limits.minNights!));
   return parts.join(", ");
 }
 
@@ -138,6 +152,11 @@ export function buildPromoRejectionMessage(limits: Pick<DiscountLimits, "validFr
   return "This code doesn't apply to any night of this stay.";
 }
 
+/** Clear, short English guest message for a code whose stay is shorter than its minimum (DEC-038). */
+export function buildMinNightsRejectionMessage(minNights: number): string {
+  return `This code needs a stay of at least ${minNights} night${minNights === 1 ? "" : "s"}.`;
+}
+
 export interface PromoEvaluation {
   ok: boolean;
   discountAmount: number;
@@ -155,9 +174,24 @@ export interface PromoEvaluation {
  * non-empty stay) is a rejection, not a silent ₱0 discount — `computeBookingQuote` and
  * `POST /api/discount-codes/validate` both call this so eligibility/amount can never
  * drift between the two.
+ *
+ * `minNights` (DEC-038) is checked first, as a gate on the whole stay: a stay shorter
+ * than the minimum is rejected outright, before the DEC-035 per-night rule ever runs —
+ * it never produces a partial discount the way a weekday/date mismatch does.
  */
 export function evaluatePromoDiscount(limits: DiscountLimits, dailyRates: NightForDiscount[]): PromoEvaluation {
   const totalNightCount = dailyRates.length;
+
+  if (limits.minNights && totalNightCount > 0 && totalNightCount < limits.minNights) {
+    return {
+      ok: false,
+      discountAmount: 0,
+      qualifyingNightCount: 0,
+      totalNightCount,
+      rejectionMessage: buildMinNightsRejectionMessage(limits.minNights),
+    };
+  }
+
   const qualifyingNights = dailyRates.filter((r) => nightQualifiesForDiscount(r.date, limits));
   const qualifyingNightCount = qualifyingNights.length;
 
@@ -184,6 +218,7 @@ export interface ParsedDiscountLimitsInput {
   validFrom: Date | null;
   validUntil: Date | null;
   allowedWeekdays: string | null; // ready to store in DiscountCode.allowedWeekdays
+  minNights: number | null;
 }
 
 export type ParseDiscountLimitsResult =
@@ -192,13 +227,17 @@ export type ParseDiscountLimitsResult =
 
 /**
  * Validate and normalize the admin create/edit form's optional limit fields.
- * Accepts `validFrom`/`validUntil` as `YYYY-MM-DD` strings (or null/empty to clear) and
- * `allowedWeekdays` as a number[] (or null/empty to clear — "every weekday", same as null).
+ * Accepts `validFrom`/`validUntil` as `YYYY-MM-DD` strings (or null/empty to clear),
+ * `allowedWeekdays` as a number[] (or null/empty to clear — "every weekday", same as
+ * null), and `minNights` (DEC-038) as an integer ≥ 2 (or null/empty/blank to clear — "no
+ * minimum"). A `minNights` of 1, 0, negative, or non-integer is "no useful minimum" and
+ * is rejected rather than silently normalized, so a typo doesn't get silently dropped.
  */
 export function parseDiscountLimitsInput(body: {
   validFrom?: unknown;
   validUntil?: unknown;
   allowedWeekdays?: unknown;
+  minNights?: unknown;
 }): ParseDiscountLimitsResult {
   const validFrom =
     typeof body.validFrom === "string" && body.validFrom.trim() ? utcMidnightFromDateish(body.validFrom) : null;
@@ -220,5 +259,14 @@ export function parseDiscountLimitsInput(body: {
     allowedWeekdays = JSON.stringify(days.sort((a, b) => a - b));
   }
 
-  return { ok: true, limits: { validFrom, validUntil, allowedWeekdays } };
+  let minNights: number | null = null;
+  if (body.minNights !== undefined && body.minNights !== null && body.minNights !== "") {
+    const n = Number(body.minNights);
+    if (!Number.isInteger(n) || n < 2) {
+      return { ok: false, error: "Minimum nights must be a whole number of 2 or more" };
+    }
+    minNights = n;
+  }
+
+  return { ok: true, limits: { validFrom, validUntil, allowedWeekdays, minNights } };
 }

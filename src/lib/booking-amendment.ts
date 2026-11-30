@@ -61,6 +61,7 @@ import {
 } from "@/lib/inventory-groups";
 import { withInventoryLock } from "@/lib/inventory-lock";
 import { computeBookingQuote } from "@/lib/booking-quote";
+import { buildMinNightsRejectionMessage } from "@/lib/promo";
 import {
   applyScheduledMessageAmendment,
   planScheduledMessagesForAmendedBooking,
@@ -560,6 +561,18 @@ async function buildReview(
   const warnings: string[] = [];
   const holdsDates = bookingBlocksAvailability(booking.status);
   const pricingMode: FinancialReview["mode"] = booking.status === "requested" ? "requote" : "preserve";
+
+  // DEC-038: a stay shortened (or otherwise changed in length) below an already-applied
+  // code's minNights must not be left silently discounted — unlike the DEC-035
+  // weekday/date limits, which stay "preserve" (informational reference only) for a
+  // booking that already holds dates, a minNights violation rejects the amendment
+  // outright in every pricing mode, so an admin never saves a now-invalid discount.
+  if (booking.discountCode && (changed.includes("checkIn") || changed.includes("checkOut"))) {
+    const appliedCode = await db.discountCode.findUnique({ where: { code: booking.discountCode } });
+    if (appliedCode?.minNights && nightsBetween(checkIn, checkOut) < appliedCode.minNights) {
+      throw new AmendmentError(400, buildMinNightsRejectionMessage(appliedCode.minNights), "invalid");
+    }
+  }
 
   // A corrected request is still paid online through its payment link, so its check-in
   // must be one a guest can still book. (Bookings that already hold dates are exempt:

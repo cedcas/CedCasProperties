@@ -135,3 +135,33 @@ describe("computeBookingQuote — DEC-035 discount rejection vs. silent ignore",
     }
   });
 });
+
+describe("computeBookingQuote — DEC-038 minimum-nights gate", () => {
+  it("rejects the quote naming the minimum when the stay is shorter than minNights", async () => {
+    // STAY is a 3-night stay (Thu 17 -> Sun 20 exclusive).
+    db.discountCode.findUnique.mockResolvedValue(activeCode({ minNights: 7 }));
+    const result = await computeBookingQuote({ ...STAY, discountCode: "suntothu" });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(400);
+      expect(result.error).toBe("This code needs a stay of at least 7 nights.");
+    }
+  });
+
+  it("applies the discount when the stay meets minNights exactly", async () => {
+    db.discountCode.findUnique.mockResolvedValue(activeCode({ minNights: 3 }));
+    const result = await computeBookingQuote({ ...STAY, discountCode: "suntothu" });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.quote.discountCode).toBe("SUNTOTHU");
+      expect(result.quote.discountAmount).toBeGreaterThan(0);
+    }
+  });
+
+  it("existing codes with minNights null are unaffected", async () => {
+    db.discountCode.findUnique.mockResolvedValue(activeCode({ minNights: null }));
+    const result = await computeBookingQuote({ ...STAY, discountCode: "suntothu" });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.quote.discountAmount).toBeGreaterThan(0);
+  });
+});
