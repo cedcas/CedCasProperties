@@ -1927,6 +1927,55 @@ None
 
 ---
 
+## DEC-040 — Every blog article carries a sitewide "Check availability" CTA (after the intro, and at the end), linking to direct booking with a fixed UTM set
+
+Date: 2026-11-30
+Status: Active. `hil-seo` v1.1.11 artifact built (`content/seo/runs/113026/`), **pending
+Owner upload** — not yet live on `blog.haveninlipa.com`.
+Area: Blog
+
+### Decision
+On `blog.haveninlipa.com`, every singular published post gets a clear, obvious "Check
+availability" call to action — a short line plus a button — injected after the intro
+paragraph and again at the end of the article, linking to
+`https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`.
+No other UTM params are added. The CTA is independent of (and must not alter) the separate
+Stay Match plugin's own mid-article "Where to stay" card on enrolled posts. Implemented as
+a new `hil-seo` module, `includes/article-cta.php` (filter `hil_seo_article_cta`, default
+on), render-time only via `the_content` — no post content is written to the database.
+
+### Reason
+The blog theme's header already has a "Book Now" button to `/properties`, but it carries
+no UTM tagging and is easy to miss while reading an article. Cedric approved adding an
+in-article CTA so blog readers have an obvious, trackable path to direct booking without
+waiting to reach the end of the page or scroll back to the header, and so blog-driven
+booking traffic can be attributed via a fixed UTM set rather than conflated with other
+referral paths.
+
+### Implications
+- `includes/article-cta.php` runs at `the_content` priority 5 — ahead of `wpautop` and
+  ahead of Stay Match's own `the_content` filter — so its "after the intro" insertion point
+  is always the article's real first paragraph, not a paragraph that happens to land inside
+  a Stay Match card. Both blocks are independent, self-contained elements; neither strips,
+  wraps, or replaces the other.
+- The three named UTM params (`utm_source=blog`, `utm_medium=cta`, `utm_campaign=article`)
+  are the approved set for this CTA specifically — a future UTM scheme for a different blog
+  surface (e.g. a future link-in-bio page, out of scope here) needs its own decision, not an
+  assumed extension of this one.
+- Copy is fixed and reviewed against `SEO-DEC-013`–`018`: no rates, prices, promo codes,
+  Wi-Fi mentions, Airbnb links, or names in either CTA block.
+- **PHP could not be verified in the session that built this artifact** — no `php` CLI was
+  available, so `php -l` and the new standalone test
+  (`content/seo/runs/113026/tests/test-article-cta.php`) could not be run. Verify both
+  before, or immediately after, the Owner upload.
+- Deploy note: `content/seo/runs/113026/HIL_SEO_v1.1.11_Deploy_Note.md`. Rollback: re-upload
+  the 1.1.10 zip in `content/seo/runs/102226/`.
+
+### Supersedes
+None
+
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`

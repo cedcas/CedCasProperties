@@ -4,6 +4,52 @@
 
 ---
 
+## 2026-11-30 — `hil-seo` 1.1.11: sitewide "Check availability" blog article CTA (content/hil-seo-1.1.11-blog-cta-113026)
+
+Area: Blog | SEO
+
+Status: Built on `content/hil-seo-1.1.11-blog-cta-113026` (from `origin/dev` at `7bcd74a`).
+Owner-approved 2026-11-30 (Cedric). [DEC-040](HIL_DECISIONS.md). Artifact only — **not
+uploaded to WordPress by this PR**; Owner uploads per the deploy note. No database
+touched, no `.env` read.
+
+### Outcome
+Every blog article on `blog.haveninlipa.com` previously relied on the theme header's
+"Book Now" button (no UTM tagging) and, on enrolled posts only, the separate Stay Match
+plugin's mid-article recommendation card to point readers at direct booking. Cedric
+approved adding a clear, sitewide, trackable CTA to every article instead of only the
+header and only enrolled posts.
+
+### Material Changes
+- **New `hil-seo` module, `includes/article-cta.php`** (built on the live 1.1.10 baseline,
+  copied to `content/seo/runs/113026/hil-seo-plugin/`): injects a short line + "Check
+  availability" button after the first paragraph and again at the end of a post's content,
+  via the `the_content` filter at priority 5 — ahead of `wpautop` and ahead of the separate
+  `hil-stay-match` plugin's own content filter, so the intro insertion point is always the
+  article's real first paragraph. Guarded to `is_singular('post') && in_the_loop() &&
+  is_main_query()` only; render-time only, nothing written to the database. Idempotent.
+  Gated by its own filter (`hil_seo_article_cta`, default on), independent of the
+  Yoast-cutover flags. Link: `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`.
+- `hil-seo.php` bumped to **1.1.11** (`HIL_SEO_VERSION`, module list, `readme.txt` stable
+  tag + changelog).
+- New standalone test, `content/seo/runs/113026/tests/test-article-cta.php` (same
+  stub-WP-functions pattern as `test-social-links.php`): placement, fallback-with-no-`<p>`,
+  idempotency, Stay Match coexistence, every guard-failure path, and the exact UTM href.
+  **Not executed this session — no `php` CLI available in the sandbox.** Hand-traced
+  against the module instead; run it for real before/after the Owner upload.
+- Build: `content/seo/runs/113026/hil-seo-v1.1.11.zip` (verified `hil-seo-plugin/` at the
+  zip root via `unzip -l`, matching the 1.1.10 zip's structure), also copied to
+  `/workspace/hil-blog-social/hil-seo-v1.1.11.zip`.
+- Docs: `content/seo/runs/113026/HIL_SEO_v1.1.11_Deploy_Note.md` (new); `docs/HIL Blog
+  Technical Specification.md` (new 1.1.11 subsection; also reconciles that 1.1.9/1.1.10
+  are confirmed **live**, not "pending Owner upload" as previously recorded);
+  `docs/HIL_SEO_SPECIFICATION.md` §9 and `docs/HIL SEO Technical Specification.md` (same
+  1.1.11 + live-1.1.9/1.1.10 reconciliation).
+- **Not in scope / not done:** no WordPress upload, no cache purge, no live verification —
+  this PR produces files only. No change to Stay Match, theme files, or any post content.
+
+---
+
 ## 2026-11-30 — Mobile quote-to-checkout UX + `view_quote`/`begin_checkout` GA4 events (feature/checkout-funnel-113026)
 
 Area: Website | Analytics
