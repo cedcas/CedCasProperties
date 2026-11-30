@@ -66,12 +66,110 @@ amendment treats a `minNights` violation more strictly than a DEC-035 weekday/da
   `src/lib/haven/tools.ts` still never pass `discountCode`).
 
 ### Outstanding — operator/Owner action required
-The migration above has not been applied to any database. After an operator applies it to
-dev and the PR is reviewed/merged to `dev`, and after the Owner later approves + applies it
-to production as part of a future `dev`→`main` release, Cedric creates `WEEK10` (10% off,
-`minNights` 7) and `MONTH20` (20% off, `minNights` 30) in `/admin/discount-codes` — not done
-by this PR.
+The Owner applied migration `20261130190000_add_discount_code_min_nights` to the **dev**
+database (`u694568445_cedcasprop_dev`) on 2026-11-30 at 5:40 PM America/Chicago; `prisma
+migrate status` is up to date on dev. It has **not** been applied to production. After this
+PR is merged to `dev`, do **not** release `dev`→`main` until the Owner applies the same
+migration to production. Then Cedric creates `WEEK10` (10% off, `minNights` 7) and
+`MONTH20` (20% off, `minNights` 30) in `/admin/discount-codes` — not done by this PR.
 
+---
+
+## 2026-11-30 — `hil-seo` 1.1.11: sitewide "Check availability" blog article CTA (content/hil-seo-1.1.11-blog-cta-113026)
+
+Area: Blog | SEO
+
+Status: Built on `content/hil-seo-1.1.11-blog-cta-113026` (from `origin/dev` at `7bcd74a`).
+Owner-approved 2026-11-30 (Cedric). [DEC-040](HIL_DECISIONS.md). Artifact only — **not
+uploaded to WordPress by this PR**; Owner uploads per the deploy note. No database
+touched, no `.env` read.
+
+### Outcome
+Every blog article on `blog.haveninlipa.com` previously relied on the theme header's
+"Book Now" button (no UTM tagging) and, on enrolled posts only, the separate Stay Match
+plugin's mid-article recommendation card to point readers at direct booking. Cedric
+approved adding a clear, sitewide, trackable CTA to every article instead of only the
+header and only enrolled posts.
+
+### Material Changes
+- **New `hil-seo` module, `includes/article-cta.php`** (built on the live 1.1.10 baseline,
+  copied to `content/seo/runs/113026/hil-seo-plugin/`): injects a short line + "Check
+  availability" button after the first paragraph and again at the end of a post's content,
+  via the `the_content` filter at priority 5 — ahead of `wpautop` and ahead of the separate
+  `hil-stay-match` plugin's own content filter, so the intro insertion point is always the
+  article's real first paragraph. Guarded to `is_singular('post') && in_the_loop() &&
+  is_main_query()` only; render-time only, nothing written to the database. Idempotent.
+  Gated by its own filter (`hil_seo_article_cta`, default on), independent of the
+  Yoast-cutover flags. Link: `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`.
+- `hil-seo.php` bumped to **1.1.11** (`HIL_SEO_VERSION`, module list, `readme.txt` stable
+  tag + changelog).
+- New standalone test, `content/seo/runs/113026/tests/test-article-cta.php` (same
+  stub-WP-functions pattern as `test-social-links.php`): placement, fallback-with-no-`<p>`,
+  idempotency, Stay Match coexistence, every guard-failure path, and the exact UTM href.
+  **Not executed this session — no `php` CLI available in the sandbox.** Hand-traced
+  against the module instead; run it for real before/after the Owner upload.
+- Build: `content/seo/runs/113026/hil-seo-v1.1.11.zip` (verified `hil-seo-plugin/` at the
+  zip root via `unzip -l`, matching the 1.1.10 zip's structure), also copied to
+  `/workspace/hil-blog-social/hil-seo-v1.1.11.zip`.
+- Docs: `content/seo/runs/113026/HIL_SEO_v1.1.11_Deploy_Note.md` (new); `docs/HIL Blog
+  Technical Specification.md` (new 1.1.11 subsection; also reconciles that 1.1.9/1.1.10
+  are confirmed **live**, not "pending Owner upload" as previously recorded);
+  `docs/HIL_SEO_SPECIFICATION.md` §9 and `docs/HIL SEO Technical Specification.md` (same
+  1.1.11 + live-1.1.9/1.1.10 reconciliation).
+- **Not in scope / not done:** no WordPress upload, no cache purge, no live verification —
+  this PR produces files only. No change to Stay Match, theme files, or any post content.
+
+---
+
+## 2026-11-30 — Mobile quote-to-checkout UX + `view_quote`/`begin_checkout` GA4 events (feature/checkout-funnel-113026)
+
+Area: Website | Analytics
+
+Status: Built and tested on `feature/checkout-funnel-113026` (from `origin/dev` at
+`0f0e18f`). Owner-approved 2026-11-30 (America/Chicago), message t555u. Lint, `tsc --noEmit`,
+and `npx vitest run` clean (288 files / 5,388 tests across all three timezone projects, 42
+new). No `.env` file was read; no `npm run build`/Prisma `db push`/`migrate`/`seed` command
+was run against any database. **No migration — UI + analytics only.** PR opened into `dev`,
+not merged, not released to `main`. [DEC-039](HIL_DECISIONS.md).
+
+### Outcome
+A GA4 funnel re-run for 27 Oct–29 Nov 2026 (property 532187541) found 35 quote starts
+(`check_availability`), only 6 checkout starts (no `begin_checkout` event existed yet), and 3
+completed bookings — the quote-to-checkout drop, worst on mobile (27 of 35 quote starts).
+`book_click`'s user count (3) exactly matched completed bookings because the listing-page
+quote CTA had never carried `data-analytics` at all. Separately, the mobile sticky bar hid
+itself whenever any part of the tall `#book` card intersected the viewport, so once a guest
+scrolled to the date pickers, the stay total and Book CTA further down the card could be
+off-screen with no on-screen fallback.
+
+### Material Changes
+- **`src/components/ui/StickyBookingBar.tsx`** — visibility `IntersectionObserver` now
+  watches the real Book button (`#bc-book-cta`) instead of the whole `#book` card; once a
+  quote is ready (shared via context) it shows the stay total + a `Book — ₱X` CTA instead of
+  "Check Availability", running the same `/properties/<slug>/book?...` navigation.
+- **`src/components/ui/BookingCard.tsx`** — new `depositNote`/`cancellationNote` props
+  (rendered near the CTA, existing `pricingNotes` text only); fee breakdown + CTA reordered
+  above the decorative property-details list; `#bc-book-cta` id + `data-analytics="book_click"`
+  added to the CTA; fires `view_quote` (fire-once per distinct quote) and `begin_checkout`
+  (on the click that navigates to `/book`) via `track()`.
+- **`src/components/ui/BookingQuoteContext.tsx`** (new) — small React context sharing the
+  quote between BookingCard (sole state owner) and StickyBookingBar; no second BookingCard.
+- **`src/lib/ga4-checkout-funnel.ts`** (new) — `buildQuoteValueParams`, `quoteKey`,
+  `shouldFireViewQuote`; unit-tested in `src/lib/__tests__/ga4-checkout-funnel.test.ts`.
+- **`src/lib/booking-card-cta.ts`** — new `isQuoteReady()`, the single definition of "a quote
+  is showing," shared by the sticky bar and the `view_quote` guard; unit-tested.
+- **`src/app/properties/[slug]/page.tsx`** — wraps the booking section in
+  `<BookingQuoteProvider>`; passes `pricingNotes.deposit`/`.cancellation` into BookingCard.
+- **Docs** — GA4 Analytics Events table and the `book_click`/`check_availability` section in
+  [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md)
+  document the two new events and the `book_click` wiring fix/diagnosis; new Mobile
+  quote-to-checkout UX subsection.
+
+### Follow-up
+None outstanding — Owner phone test plan (dev.haveninlipa.com, mobile: confirm total + Book
+CTA visible without scrolling after a quote, dates/guests carried into checkout,
+Payment/Cancellation lines near the button, and `?ga_debug=1` + GA4 DebugView for
+`view_quote`/`book_click`/`begin_checkout`) is in the PR description.
 ---
 
 ## 2026-11-24 — Admin promo-code list crash after creating/editing a code with date limits (fix/promo-code-admin-client-crash-112426)

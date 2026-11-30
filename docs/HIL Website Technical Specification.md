@@ -2,9 +2,15 @@
 
 > **Last updated:** 2026-11-30 (Discount Code System: optional minimum-nights gate,
 > [DEC-038](HIL_DECISIONS.md), additional to DEC-035's per-night mixed-stay rule; branch
-> `feature/promo-min-nights-113026`, built on `dev`, not merged, new migration
-> `20261130190000_add_discount_code_min_nights` not applied to any database — see
-> Discount Code System below). Prior, 2026-11-24 (Admin promo-code list crash fixed — `describeDiscountLimits()`
+> `feature/promo-min-nights-113026`, merging into `dev` after PRs #129/#130; new migration
+> `20261130190000_add_discount_code_min_nights` applied to the dev database on 2026-11-30
+> at 5:40 PM America/Chicago by the Owner, not yet applied to production — see
+> Discount Code System below). Prior, same day (Mobile quote-to-checkout UX + checkout-funnel GA4 events,
+> [DEC-039](HIL_DECISIONS.md): the listing-page mobile sticky bar now shows the stay total
+> and a Book CTA once a quote is ready instead of hiding behind the tall `#book` card; new
+> `view_quote`/`begin_checkout` events and the `book_click` wiring fix — see GA4 Analytics
+> Events and Key Features → Public Site below; branch `feature/checkout-funnel-113026`,
+> merged to `dev` via PR #129, no migration). Prior, 2026-11-24 (Admin promo-code list crash fixed — `describeDiscountLimits()`
 > in `src/lib/promo.ts` now accepts a `validFrom`/`validUntil` that arrives as an ISO string,
 > not just a `Date`; branch `fix/promo-code-admin-client-crash-112426`, built on `dev`, not
 > merged, no migration — see Discount Code System below). Prior, 2026-11-18 (Public privacy
@@ -1632,8 +1638,10 @@ Aimed at surprise-fee anxiety and drop-off between the property page and `/book`
   arrives unexplained.
 - **Sticky booking bar** —
   [StickyBookingBar.tsx](../src/components/ui/StickyBookingBar.tsx) on the
-  property page. Scrolls to the booking widget rather than navigating (relevant
-  to the capture-phase analytics listener above).
+  property page. Default state scrolls to the booking widget rather than
+  navigating (relevant to the capture-phase analytics listener above); once a
+  quote is ready it instead shows the stay total and navigates straight to
+  checkout — see Mobile quote-to-checkout UX below (2026-11-30, [DEC-039](HIL_DECISIONS.md)).
 - **Occupancy notes** — `buildOccupancyNote` states plainly who the nightly rate
   covers and when the extra-guest fee applies.
 - **Vague-charge prose** — `sanitizeChargeProse` / `normalizePricingProse` rewrite
@@ -1652,6 +1660,61 @@ Aimed at surprise-fee anxiety and drop-off between the property page and `/book`
   carried into `/book` via `initialGuests`, so the quote the guest saw is the
   quote the form opens with.
 - Test coverage: [src/lib/__tests__/occupancy.test.ts](../src/lib/__tests__/occupancy.test.ts).
+
+### Mobile quote-to-checkout UX (2026-11-30, [DEC-039](HIL_DECISIONS.md))
+
+**Why:** the 27 Oct–29 Nov 2026 GA4 funnel re-run (see `view_quote`/`begin_checkout`
+above) found the quote-start → checkout-start drop was worst on mobile (27 of 35
+quote starts were mobile). The diagnosis: `StickyBookingBar.tsx` hid itself
+whenever **any** part of the whole `#book` card intersected the viewport —
+once a guest scrolled to the date pickers at the top of the (tall) card, the
+bar disappeared even though the stay total and Book CTA further down the
+card could still be off-screen, with no on-screen fallback.
+
+- **Sticky bar now observes the real CTA, not the whole card.**
+  [StickyBookingBar.tsx](../src/components/ui/StickyBookingBar.tsx)'s
+  `IntersectionObserver` target changed from `#book` to the Book button
+  itself (`#bc-book-cta` in [BookingCard.tsx](../src/components/ui/BookingCard.tsx)).
+  The bar now only hides once the real button is actually on screen — not
+  just some part of the card.
+- **Quote-state variant.** Once `isQuoteReady()` (`src/lib/booking-card-cta.ts`
+  — not priced, not unavailable/checking, `nights > 0`) is true, the sticky
+  bar swaps its default "From ₱X/night · Check Availability" content for the
+  stay total and a `Book — ₱X` CTA (same `bookingCtaLabel()` string the
+  listing-page CTA uses — one label system, not two) that runs the same
+  `/properties/<slug>/book?checkIn=&checkOut=&guests=` navigation as
+  BookingCard's own `handleBook`. The two variants are mutually exclusive — it
+  is the same bar switching content, never two bars at once.
+- **Shared state, one BookingCard.**
+  [BookingQuoteContext.tsx](../src/components/ui/BookingQuoteContext.tsx) (a
+  small React context, not a store) carries the quote
+  (`checkIn`/`checkOut`/`guests`/`nights`/`stayTotal`) from BookingCard (the
+  sole state owner) to StickyBookingBar. `properties/[slug]/page.tsx` wraps
+  both in `<BookingQuoteProvider>` — no second BookingCard instance, no prop
+  drilling through the server-component page.
+- **Card reorder.** Inside BookingCard, the fee breakdown and CTA now sit
+  directly after the date/guest pickers; the decorative property-details
+  list (guests/bedrooms/baths/location) moved below the CTA and trust badges.
+  It previously sat between the breakdown and the CTA and could push the
+  button further down than necessary. No information was removed, only
+  reordered.
+- **Payment/cancellation policy near the button.** BookingCard takes new
+  `depositNote`/`cancellationNote` props — `page.tsx` passes the property's
+  existing `pricingNotes.deposit` / `pricingNotes.cancellation` (same values
+  already rendered lower on the page under "Pricing & payment", labeled
+  "Payment:"/"Cancellation:" respectively) straight through, verbatim. No new
+  copy was authored; a listing missing either field simply omits that line.
+- **Dates/guests into checkout — unchanged, re-verified.** Both the listing
+  CTA and the new sticky quote CTA build the same
+  `checkIn`/`checkOut`/`guests` query string into `/properties/<slug>/book`;
+  `BookingForm.tsx` already seeds from those params. No new URL scheme.
+- **No DEC-034 regression.** The listing-page CTA still does not gate on a
+  rules-agreement checkbox — that stays at checkout (`BookingForm.tsx`'s form
+  and payment steps).
+- Test coverage: `isQuoteReady` in
+  [src/lib/__tests__/booking-card-cta.test.ts](../src/lib/__tests__/booking-card-cta.test.ts).
+  This repo has no component-rendering test harness, so the sticky-bar/CTA
+  JSX itself is not unit-tested — only the pure readiness/label logic is.
 
 ### Calendar-date rendering (2026-06-18, `c44b5d0`)
 
@@ -2013,8 +2076,10 @@ Traffic filter, which was never Active, so dev/preview hits (incl. 4 test
 | `purchase` *(2026-10-10)* | same screen, fired alongside `booking_confirmed` (never instead of it) | ✅ (GA4 default for `purchase`) | `transaction_id`, `value`, `currency`, `items` (`item_id`=slug, `item_name`, `item_category`=`"stay"`, `price`, `quantity`=nights) |
 | `generate_lead` | contact form success, [ContactForm.tsx](../src/components/sections/ContactForm.tsx) — **and** newsletter signup success/`alreadySubscribed`, [NewsletterSignup.tsx](../src/components/sections/NewsletterSignup.tsx) *(2026-10-10)* | ✅ (to be marked in GA4 UI — Owner) | Contact form: `form_subject`, `form_location`, `lead_source` (`contact_form`). Newsletter: `method` (`newsletter`), `lead_source` (`site:newsletter-page`\|`site:footer`\|`site:homepage`) — no PII |
 | `add_payment_info` *(2026-09-28)* | payment screen shown, and again on each method change there, [BookingForm.tsx](../src/components/booking/BookingForm.tsx) | ❌ — **deliberately not a key event** ([DEC-022](HIL_DECISIONS.md)) | `property`, `payment_type` (`gcash`\|`bpi`\|`stripe`), `value` (client-estimated total), `currency` |
-| `book_click` | booking-submit CTAs — property-card Book CTA **and** the payment screen's "I've Paid" / card Pay buttons (not the details-form Continue button) | ❌ | `property` |
-| `check_availability` | property card + sticky bar | ❌ | `property` |
+| `view_quote` *(2026-11-30, [DEC-039](HIL_DECISIONS.md))* | a priced, available quote appears on the listing-page widget — dates valid, availability confirmed, stay total known — fired once per distinct quote, [BookingCard.tsx](../src/components/ui/BookingCard.tsx) | ❌ — custom event, not marked a key event | `property`, `value` (stay total, rounded), `currency` (`"PHP"`) |
+| `begin_checkout` *(2026-11-30, [DEC-039](HIL_DECISIONS.md))* | the Book click that actually starts checkout (navigates to `/properties/<slug>/book?...`) — the listing-page quote CTA and the mobile sticky bar's quote-state Book CTA, [BookingCard.tsx](../src/components/ui/BookingCard.tsx) / [StickyBookingBar.tsx](../src/components/ui/StickyBookingBar.tsx) | ❌ — GA4's own recommended event, but deliberately **not** marked a key event (would inflate conversions the way marking `book_click` would) | `property`, `value` (same stay total `view_quote`/the CTA label show), `currency` (`"PHP"`) |
+| `book_click` | booking-submit CTAs — **as of 2026-11-30:** the listing-page quote CTA and the mobile sticky bar's quote-state Book CTA (both newly wired, see below), the property-card Book CTA, **and** the payment screen's "I've Paid" / card Pay buttons (not the details-form Continue button) | ❌ | `property` |
+| `check_availability` | property card + the sticky bar's default (pre-quote) "Check Availability" state | ❌ | `property` |
 | `stay_match_arrival` | landing from a Stay Match link (blog plugin v1.0.2+), [Analytics.tsx](../src/components/Analytics.tsx) | ❌ | `destination` (`property`\|`book`), `post_slug`, `property` |
 
 Not lead events, by design: the `/ambassadors` application (a partner signup, not a guest
@@ -2023,9 +2088,11 @@ measurement records as `click`). `form_start`/`form_submit` are GA4 enhanced-mea
 auto events, not ours — leave them. **`generate_lead` still needs marking as a key event in
 the GA4 UI (Owner).**
 
-`book_click` and `check_availability` are intent signals, **deliberately not key
-events** — marking them as such would mix button clicks into the conversion count
-and, if Google Ads is connected, feed junk into bidding.
+`book_click`, `check_availability`, `view_quote`, and `begin_checkout` are intent
+signals, **deliberately not key events** — marking them as such would mix button
+clicks into the conversion count and, if Google Ads is connected, feed junk into
+bidding. `begin_checkout` is GA4's own recommended event name for this step, but
+that does not change this rule.
 
 ### `booking_confirmed` — why it is fired from code
 
@@ -2118,6 +2185,53 @@ event is unchanged*.
    non-zero `purchaseRevenue` / populated `transactionId` matching the `HIL-<bookingId>`
    format.
 
+### `view_quote` / `begin_checkout` — the checkout-funnel events (2026-11-30, [DEC-039](HIL_DECISIONS.md))
+
+**Why these were added.** HIL Marketing re-ran the checkout funnel in GA4
+(property 532187541) for 27 Oct–29 Nov 2026: 35 users started a quote
+(`check_availability`), 6 started checkout (there was no `begin_checkout` —
+the closest signal, `add_payment_info`, had only 13 events from 6 users), 3
+booked. Mobile was 27 of the 35 quote starts. `book_click` had fired for only
+3 users — the same as completed bookings — because the listing-page quote CTA
+had never carried `data-analytics` at all (see the `book_click` diagnosis
+below); the event was effectively measuring payment-screen completers, not
+"guest clicked Book after seeing a quote." Without a dedicated checkout-start
+event, the biggest funnel drop (quote start → checkout, worst on mobile) had
+no event of its own to measure.
+
+- **`view_quote`** fires from an effect in
+  [BookingCard.tsx](../src/components/ui/BookingCard.tsx) once
+  `isQuoteReady()` (`src/lib/booking-card-cta.ts`) is true — not priced,
+  not unavailable/checking, and `nights > 0`. A fire-once guard
+  (`shouldFireViewQuote`/`quoteKey`, `src/lib/ga4-checkout-funnel.ts`) keys on
+  check-in, check-out, guests, and the rounded stay total, so it fires once
+  per distinct quote rather than on every re-render while the same quote is
+  on screen (e.g. a rates fetch resolving to the same total). It does **not**
+  fire for an idle/checking/unavailable state, and does not fire merely
+  because the sticky bar's default "Check Availability" CTA was tapped (that
+  only scrolls to `#book`, no quote involved).
+- **`begin_checkout`** fires from `track()` calls placed at the exact point
+  `handleBook()` (BookingCard) or the sticky bar's quote-state Book handler
+  is about to `router.push` to `/properties/<slug>/book?...` — i.e. the click
+  that actually starts checkout, after all of `handleBook`'s own date/
+  availability guards have passed. It does not fire on "Check Availability",
+  on the property-card Book CTA (which only navigates to the listing, not
+  `/book`), or on the payment-step "I've Paid"/Pay buttons — `add_payment_info`
+  already covers the payment screen and `booking_confirmed`/`purchase` already
+  cover completion.
+- **Params, both events:** `property` (slug), `value` (the stay total the
+  guest can see — same figure `bookingCtaLabel()` renders in the CTA, rounded
+  the same way), `currency: "PHP"`. One builder, `buildQuoteValueParams()`
+  (`src/lib/ga4-checkout-funnel.ts`), builds both so the two can't drift in
+  shape.
+- **Pure logic split out for testing**, following the `ga4-purchase.ts`
+  precedent: `buildQuoteValueParams`, `quoteKey`, `shouldFireViewQuote`
+  (`src/lib/ga4-checkout-funnel.ts`, unit-tested in
+  `src/lib/__tests__/ga4-checkout-funnel.test.ts`) and `isQuoteReady`
+  (`src/lib/booking-card-cta.ts`, unit-tested alongside the existing
+  `bookingCtaLabel`/`isBookingCtaDisabled` tests).
+- **Not key events** — see the Events table note above.
+
 ### `book_click` / `check_availability` — markup-driven
 
 One document-level listener,
@@ -2139,6 +2253,26 @@ a bubble-phase listener.
 
 Note `book_click` fires immediately before `booking_confirmed` on success — the
 gap between the two counts is the submission-failure rate, which is the point.
+
+**`book_click` under-count diagnosis and fix (2026-11-30).** Before this
+change, the listing-page quote CTA — the "Book — ₱X" button in BookingCard.tsx
+that actually starts checkout — carried **no `data-analytics` attribute at
+all**. The only `book_click` sites were the property-card Book CTA (which
+navigates to the listing, not to checkout) and the payment screen's "I've
+Paid"/Pay buttons (which fire right before `booking_confirmed`). So
+`book_click`'s user count read as roughly equal to completed bookings (3 and
+3 in the 27 Oct–29 Nov 2026 window) — it was mostly measuring payment-screen
+completers, not checkout starts. The fix adds `data-analytics="book_click"
+data-property={slug}` to the listing-page quote CTA (BookingCard.tsx) and the
+mobile sticky bar's quote-state Book CTA (StickyBookingBar.tsx) — both of
+which also fire `begin_checkout` explicitly via `track()` (see above) since
+that call needs a `value` param the markup-driven path doesn't carry. The
+existing payment-step `book_click` attributes are **unchanged** — `book_click`
+now fires at two different funnel points (quote-to-checkout **and**
+payment-confirm), so reading it without also looking at `begin_checkout`
+(checkout-start) or `booking_confirmed`/`purchase` (completion) will no longer
+cleanly separate "started checkout" from "submitted payment." Use
+`begin_checkout` for "started checkout."
 
 ### GA4 property configuration (not in code)
 
