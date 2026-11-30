@@ -5,7 +5,10 @@ import FeeBreakdown from "./FeeBreakdown";
 import { calcExtraGuestFee } from "@/lib/pricing-core";
 import { extraGuestFeeApplies } from "@/lib/occupancy";
 import { useEarliestCheckIn } from "@/components/booking/useEarliestCheckIn";
-import { bookingCtaLabel, isBookingCtaDisabled } from "@/lib/booking-card-cta";
+import { bookingCtaLabel, isBookingCtaDisabled, isQuoteReady } from "@/lib/booking-card-cta";
+import { track } from "@/lib/analytics";
+import { buildQuoteValueParams, quoteKey, shouldFireViewQuote } from "@/lib/ga4-checkout-funnel";
+import { useBookingQuote } from "./BookingQuoteContext";
 
 interface Props {
   slug: string;
@@ -21,6 +24,9 @@ interface Props {
   initialCheckIn?: string;
   initialCheckOut?: string;
   initialGuests?: string;
+  /** Existing pricingNotes.deposit / .cancellation (page.tsx) — shown near the CTA, verbatim. No fallback text if a listing has none. */
+  depositNote?: string;
+  cancellationNote?: string;
 }
 
 export default function BookingCard({
@@ -36,9 +42,12 @@ export default function BookingCard({
   initialCheckIn = "",
   initialCheckOut = "",
   initialGuests = "",
+  depositNote,
+  cancellationNote,
 }: Props) {
   const router = useRouter();
   const today = useEarliestCheckIn(slug);
+  const { setQuote } = useBookingQuote();
 
   // Seeded only from an explicit URL param — never from browser cache/autofill.
   const [checkIn, setCheckIn] = useState(initialCheckIn);
@@ -127,6 +136,26 @@ export default function BookingCard({
 
   const notPriced = pricePerNight <= 0;
 
+  // Published to the sticky bar (mobile) via context, and the source of the
+  // `view_quote` fire-once guard — both share this exact readiness
+  // definition so they can't disagree about what counts as "a quote is
+  // showing" (DEC-039).
+  const quoteReady = isQuoteReady({ notPriced, availability, nights });
+  const lastQuoteKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!quoteReady) {
+      setQuote(null);
+      return;
+    }
+    const identity = { checkIn, checkOut, guests, stayTotal };
+    setQuote({ checkIn, checkOut, guests, nights, stayTotal });
+    if (shouldFireViewQuote(lastQuoteKeyRef.current, identity)) {
+      lastQuoteKeyRef.current = quoteKey(identity);
+      track("view_quote", buildQuoteValueParams(slug, stayTotal));
+    }
+  }, [quoteReady, checkIn, checkOut, guests, nights, stayTotal, slug, setQuote]);
+
   const handleBook = () => {
     if (notPriced) return;
     // Require both dates before proceeding
@@ -145,6 +174,11 @@ export default function BookingCard({
     if (availability === "unavailable") return;
 
     setDateError("");
+    // begin_checkout: this is the click that actually starts checkout
+    // (navigates to /book) — not "Check Availability", not the property-card
+    // Book CTA (which only goes to the listing), not the payment-step
+    // buttons (add_payment_info already covers those).
+    track("begin_checkout", buildQuoteValueParams(slug, stayTotal));
     const params = new URLSearchParams({ checkIn, checkOut, guests: String(guests) });
     router.push(`/properties/${slug}/book?${params.toString()}`);
   };
@@ -266,29 +300,24 @@ export default function BookingCard({
         />
       </div>
 
-      {/* Property details */}
-      <div className="space-y-2 mb-5">
-        {[
-          { icon: "users",        text: `Up to ${maxGuests} guests` },
-          { icon: "bed",          text: `${bedrooms} bedroom${bedrooms !== 1 ? "s" : ""}` },
-          { icon: "bath",         text: `${bathrooms} bathroom${bathrooms !== 1 ? "s" : ""}` },
-          { icon: "location-dot", text: location },
-        ].map(({ icon, text }) => (
-          <div key={text} className="flex items-center gap-2.5 text-[13px] text-charcoal/55">
-            <i className={`fa-solid fa-${icon} text-forest w-4 text-center text-[12px]`} aria-hidden="true" />
-            {text}
-          </div>
-        ))}
-      </div>
-
       {/* CTA. Property-rules agreement (when the property has rules) now lives
           inline at checkout (BookingForm.tsx's form and payment steps) instead
           of gating this button — DEC-034: the listing-page CTA should move a
           guest with dates chosen straight to /book, not add a second, earlier
-          agree-to-continue step. */}
+          agree-to-continue step.
+
+          Placed directly after the fee breakdown and ahead of the decorative
+          property-details list below (DEC-039) — on mobile, the details list
+          used to sit between the total and the CTA and could push both off
+          the fold. data-analytics wires this into AnalyticsClickTracker as
+          `book_click`; the view_quote/begin_checkout calls above/below are
+          fired explicitly via track() because they carry a `value`. */}
       <button
+        id="bc-book-cta"
         onClick={handleBook}
         disabled={isBookingCtaDisabled({ notPriced, availability })}
+        data-analytics="book_click"
+        data-property={slug}
         className="w-full flex items-center justify-center gap-2 py-3.5 min-h-[48px] rounded-full text-[14px] font-semibold text-white transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed disabled:translate-y-0 disabled:shadow-none"
         style={{ background: (notPriced || availability === "unavailable") ? "#9CA3AF" : "linear-gradient(135deg,#FF5371,#E03D5A)" }}
       >
@@ -302,9 +331,39 @@ export default function BookingCard({
         </p>
       )}
 
+      {/* Payment/cancellation policy, near the button — existing pricingNotes
+          text only (no invented copy); either line is omitted when the
+          listing has none (DEC-039). */}
+      {(depositNote || cancellationNote) && (
+        <div className="mt-3 space-y-1 text-[11px] text-charcoal/50 leading-snug">
+          {depositNote && (
+            <p><strong className="text-charcoal/70">Payment:</strong> {depositNote}</p>
+          )}
+          {cancellationNote && (
+            <p><strong className="text-charcoal/70">Cancellation:</strong> {cancellationNote}</p>
+          )}
+        </div>
+      )}
+
       <div className="mt-4 pt-4 border-t border-black/[.06] flex items-center justify-center gap-4 text-[11.5px] text-charcoal/40">
         <span><i className="fa-solid fa-shield-halved mr-1 text-forest" aria-hidden="true" /> Trusted host</span>
         <span><i className="fa-solid fa-broom mr-1 text-forest" aria-hidden="true" /> Spotlessly clean</span>
+      </div>
+
+      {/* Property details — decorative, moved below the CTA (DEC-039) so it
+          can no longer push the total/Book button off-screen on mobile. */}
+      <div className="mt-4 space-y-2">
+        {[
+          { icon: "users",        text: `Up to ${maxGuests} guests` },
+          { icon: "bed",          text: `${bedrooms} bedroom${bedrooms !== 1 ? "s" : ""}` },
+          { icon: "bath",         text: `${bathrooms} bathroom${bathrooms !== 1 ? "s" : ""}` },
+          { icon: "location-dot", text: location },
+        ].map(({ icon, text }) => (
+          <div key={text} className="flex items-center gap-2.5 text-[13px] text-charcoal/55">
+            <i className={`fa-solid fa-${icon} text-forest w-4 text-center text-[12px]`} aria-hidden="true" />
+            {text}
+          </div>
+        ))}
       </div>
     </div>
   );
