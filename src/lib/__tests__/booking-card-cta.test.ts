@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bookingCtaLabel, isBookingCtaDisabled } from "@/lib/booking-card-cta";
+import { bookingCtaLabel, isBookingCtaDisabled, isQuoteReady } from "@/lib/booking-card-cta";
 
 describe("isBookingCtaDisabled", () => {
   it("is disabled when not priced", () => {
@@ -55,5 +55,32 @@ describe("bookingCtaLabel", () => {
     expect(bookingCtaLabel({ notPriced: false, availability: "idle", nights: 0, stayTotal: 0 })).toBe(
       "Continue to Book"
     );
+  });
+});
+
+describe("isQuoteReady", () => {
+  // DEC-039: this is the single definition of "a quote is showing" shared by
+  // the mobile sticky bar's quote-total variant and the view_quote guard —
+  // both must agree, or the sticky bar could show a total that never fired
+  // view_quote (or vice versa).
+  it("is false when not priced, even with nights and availability", () => {
+    expect(isQuoteReady({ notPriced: true, availability: "available", nights: 2 })).toBe(false);
+  });
+
+  it("is false when dates are unavailable", () => {
+    expect(isQuoteReady({ notPriced: false, availability: "unavailable", nights: 2 })).toBe(false);
+  });
+
+  it("is false while still checking, even if nights are picked", () => {
+    expect(isQuoteReady({ notPriced: false, availability: "checking", nights: 2 })).toBe(false);
+  });
+
+  it("is false with no nights yet, even if available/idle", () => {
+    expect(isQuoteReady({ notPriced: false, availability: "idle", nights: 0 })).toBe(false);
+    expect(isQuoteReady({ notPriced: false, availability: "available", nights: 0 })).toBe(false);
+  });
+
+  it("is true once priced, available, and nights > 0", () => {
+    expect(isQuoteReady({ notPriced: false, availability: "available", nights: 2 })).toBe(true);
   });
 });

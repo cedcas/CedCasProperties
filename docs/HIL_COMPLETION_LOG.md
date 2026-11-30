@@ -4,6 +4,58 @@
 
 ---
 
+## 2026-11-30 — Mobile quote-to-checkout UX + `view_quote`/`begin_checkout` GA4 events (feature/checkout-funnel-113026)
+
+Area: Website | Analytics
+
+Status: Built and tested on `feature/checkout-funnel-113026` (from `origin/dev` at
+`0f0e18f`). Owner-approved 2026-11-30 (America/Chicago), message t555u. Lint, `tsc --noEmit`,
+and `npx vitest run` clean (288 files / 5,388 tests across all three timezone projects, 42
+new). No `.env` file was read; no `npm run build`/Prisma `db push`/`migrate`/`seed` command
+was run against any database. **No migration — UI + analytics only.** PR opened into `dev`,
+not merged, not released to `main`. [DEC-039](HIL_DECISIONS.md).
+
+### Outcome
+A GA4 funnel re-run for 27 Oct–29 Nov 2026 (property 532187541) found 35 quote starts
+(`check_availability`), only 6 checkout starts (no `begin_checkout` event existed yet), and 3
+completed bookings — the quote-to-checkout drop, worst on mobile (27 of 35 quote starts).
+`book_click`'s user count (3) exactly matched completed bookings because the listing-page
+quote CTA had never carried `data-analytics` at all. Separately, the mobile sticky bar hid
+itself whenever any part of the tall `#book` card intersected the viewport, so once a guest
+scrolled to the date pickers, the stay total and Book CTA further down the card could be
+off-screen with no on-screen fallback.
+
+### Material Changes
+- **`src/components/ui/StickyBookingBar.tsx`** — visibility `IntersectionObserver` now
+  watches the real Book button (`#bc-book-cta`) instead of the whole `#book` card; once a
+  quote is ready (shared via context) it shows the stay total + a `Book — ₱X` CTA instead of
+  "Check Availability", running the same `/properties/<slug>/book?...` navigation.
+- **`src/components/ui/BookingCard.tsx`** — new `depositNote`/`cancellationNote` props
+  (rendered near the CTA, existing `pricingNotes` text only); fee breakdown + CTA reordered
+  above the decorative property-details list; `#bc-book-cta` id + `data-analytics="book_click"`
+  added to the CTA; fires `view_quote` (fire-once per distinct quote) and `begin_checkout`
+  (on the click that navigates to `/book`) via `track()`.
+- **`src/components/ui/BookingQuoteContext.tsx`** (new) — small React context sharing the
+  quote between BookingCard (sole state owner) and StickyBookingBar; no second BookingCard.
+- **`src/lib/ga4-checkout-funnel.ts`** (new) — `buildQuoteValueParams`, `quoteKey`,
+  `shouldFireViewQuote`; unit-tested in `src/lib/__tests__/ga4-checkout-funnel.test.ts`.
+- **`src/lib/booking-card-cta.ts`** — new `isQuoteReady()`, the single definition of "a quote
+  is showing," shared by the sticky bar and the `view_quote` guard; unit-tested.
+- **`src/app/properties/[slug]/page.tsx`** — wraps the booking section in
+  `<BookingQuoteProvider>`; passes `pricingNotes.deposit`/`.cancellation` into BookingCard.
+- **Docs** — GA4 Analytics Events table and the `book_click`/`check_availability` section in
+  [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md)
+  document the two new events and the `book_click` wiring fix/diagnosis; new Mobile
+  quote-to-checkout UX subsection.
+
+### Follow-up
+None outstanding — Owner phone test plan (dev.haveninlipa.com, mobile: confirm total + Book
+CTA visible without scrolling after a quote, dates/guests carried into checkout,
+Payment/Cancellation lines near the button, and `?ga_debug=1` + GA4 DebugView for
+`view_quote`/`book_click`/`begin_checkout`) is in the PR description.
+
+---
+
 ## 2026-11-24 — Admin promo-code list crash after creating/editing a code with date limits (fix/promo-code-admin-client-crash-112426)
 
 Area: Website
