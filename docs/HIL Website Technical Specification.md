@@ -1,6 +1,10 @@
 # Haven in Lipa — Website Technical Specification
 
-> **Last updated:** 2026-11-24 (Admin promo-code list crash fixed — `describeDiscountLimits()`
+> **Last updated:** 2026-11-30 (Discount Code System: optional minimum-nights gate,
+> [DEC-038](HIL_DECISIONS.md), additional to DEC-035's per-night mixed-stay rule; branch
+> `feature/promo-min-nights-113026`, built on `dev`, not merged, new migration
+> `20261130190000_add_discount_code_min_nights` not applied to any database — see
+> Discount Code System below). Prior, 2026-11-24 (Admin promo-code list crash fixed — `describeDiscountLimits()`
 > in `src/lib/promo.ts` now accepts a `validFrom`/`validUntil` that arrives as an ISO string,
 > not just a `Date`; branch `fix/promo-code-admin-client-crash-112426`, built on `dev`, not
 > merged, no migration — see Discount Code System below). Prior, 2026-11-18 (Public privacy
@@ -565,7 +569,7 @@ The site is designed as a direct-booking alternative to Airbnb, with a savings c
 - The seeds still overwrite them, so mirror any admin edit into `prisma/property-content/*`.
 - Rendering rules live in the SEO spec → "Page titles and social metadata".
 - **Booking** — propertyId, guestName, guestEmail, guestPhone, checkIn, checkOut, guests, totalPrice, nightlyTotal, `extraGuestFee` (Decimal 10,2, nullable — added 2026-06-14), stripeFee, discountCode, discountAmount, status (pending/confirmed/cancelled), paymentMethod (gcash/bpi/stripe), stripePaymentIntentId, notes
-- **DiscountCode** — code (unique), type (fixed/percentage), value, isActive, usageCount, maxUses, `propertyIds` (added 2026-06-05; optional JSON int array — `null`/empty = applies to all properties, otherwise scopes the code to those Property ids), `validFrom`/`validUntil`/`allowedWeekdays` (added 2026-11-17, [DEC-035](HIL_DECISIONS.md); optional inclusive date bounds + JSON weekday int array, `null`/empty = no limit — see Discount Code System)
+- **DiscountCode** — code (unique), type (fixed/percentage), value, isActive, usageCount, maxUses, `propertyIds` (added 2026-06-05; optional JSON int array — `null`/empty = applies to all properties, otherwise scopes the code to those Property ids), `validFrom`/`validUntil`/`allowedWeekdays` (added 2026-11-17, [DEC-035](HIL_DECISIONS.md); optional inclusive date bounds + JSON weekday int array, `null`/empty = no limit — see Discount Code System), `minNights` (added 2026-11-30, [DEC-038](HIL_DECISIONS.md); optional Int, `null` = no minimum stay — see Discount Code System)
 - **AdditionalCharge** *(added 2026-06-28)* — bookingId (FK, `onDelete: Cascade`), description, amount (Decimal 10,2), `token` (unique, opaque — drives the public `/pay/<token>` URL), status (pending/awaiting_verification/paid/cancelled), paymentMethod (gcash/bpi/stripe, set when guest pays), stripeFee (Decimal 10,2, card only), stripePaymentIntentId, notifiedAt, paidAt; indexed on `(bookingId)` and `(status)`. See Additional Charges (Pay-by-Link).
 - **PropertyRate** — propertyId, rateType (weekday/weekend/override), dayOfWeek (0–6), specificDate, rate, note
 - **Testimonial** — propertyId, name, location, rating, message, isActive
@@ -654,7 +658,7 @@ Username: [redacted: SMTP/IMAP login, stored in Vercel env]
 - **Dynamic pricing:** manage weekday/weekend rates and date-specific overrides per property
 - Booking management: view all bookings, update status (pending → confirmed → cancelled)
 - Confirming a booking triggers email to guest automatically
-- **Discount codes:** create, edit, activate/deactivate promo codes (fixed ₱ or percentage); scope each code to all properties or a specific single/multiple set; optional date-range and allowed-weekday limits ([DEC-035](HIL_DECISIONS.md)); track usage counts and max uses
+- **Discount codes:** create, edit, activate/deactivate promo codes (fixed ₱ or percentage); scope each code to all properties or a specific single/multiple set; optional date-range and allowed-weekday limits ([DEC-035](HIL_DECISIONS.md)); optional minimum-nights gate ([DEC-038](HIL_DECISIONS.md)); track usage counts and max uses
 - Contact message inbox with read/unread tracking (now under **Messages → Contact Us Messages**)
 - **Guest Messaging (Messages → Guest Messages):** Airbnb-style thread list keyed on booking with search, status chip, property thumbnail, and last-message preview; chat-style detail view with hybrid composer (template picker `+` OR free-text)
 - **Quick Replies (Messages → Quick Replies):** reusable email templates with `{{variable}}` substitution; manual or automatic trigger (anchor = check-in / check-out / booking confirmation, with signed offset in hours)
@@ -1753,8 +1757,13 @@ Optional per-property fee charged per extra guest, per night, once a booking exc
 | `validFrom` | Optional stay-night calendar date (`DATE`, UTC midnight — added 2026-11-17, [DEC-035](HIL_DECISIONS.md)). `null` = no start bound |
 | `validUntil` | Optional stay-night calendar date, inclusive (`DATE`, added 2026-11-17, DEC-035). `null` = no end bound |
 | `allowedWeekdays` | Optional JSON int array, `0=Sun…6=Sat` (`TEXT`, added 2026-11-17, DEC-035). `null`/empty = every weekday |
+| `minNights` | Optional minimum stay length in nights (`Int`, added 2026-11-30, [DEC-038](HIL_DECISIONS.md)). `null` = no minimum |
 
 Guests enter a code during checkout; it's validated via `/api/discount-codes/validate`. The discount is applied to the nightly total before Stripe fees (if applicable). Usage count is incremented when the booking is created.
+
+**Optional minimum-nights gate (added 2026-11-30, [DEC-038](HIL_DECISIONS.md)).** Unlike the per-night `validFrom`/`validUntil`/`allowedWeekdays` bounds below, `minNights` gates the **whole stay**: if set, and the stay (the same paid-night count `computeBookingQuote` already uses) has fewer nights than `minNights`, the code is rejected outright — no partial discount, no silent full-price fallback — with a clear message naming the minimum (e.g. "This code needs a stay of at least 7 nights."). This check runs first, inside `evaluatePromoDiscount()`, before the DEC-035 mixed-stay rule; a stay that meets the minimum then falls through to that rule unchanged. `null`/unset `minNights` (every code before this decision) has no minimum. Admin create/edit gained a "Minimum Nights" number field, validated by `parseDiscountLimitsInput()` (integer ≥ 2 only — a value of 1, 0, negative, or non-integer is rejected rather than silently coerced; blank/empty normalizes to `null`). The **Limits** column appends `"min N nights"` when set (e.g. "Sun–Thu, until 18 Dec 2026, min 7 nights"). Planned usage (not created by this change): `WEEK10` (10% off, `minNights` 7) and `MONTH20` (20% off, `minNights` 30), to be created by Cedric in `/admin/discount-codes` after release.
+
+**Booking amendment and `minNights` (DEC-038).** `src/lib/booking-amendment.ts`'s `buildReview()` re-checks `minNights` whenever an amendment changes `checkIn`/`checkOut` on a booking that already has a `discountCode` applied: if the amended stay no longer meets that code's `minNights`, the amendment is **rejected outright** (in every pricing mode), with the same guest/admin-facing message — a deliberate departure from the DEC-035 weekday/date precedent, where a booking that already holds dates stays in "preserve" pricing mode and keeps its stored discount even if a reference re-quote would now fail it.
 
 **Optional date-range / allowed-weekday limits — mixed-stay rule (added 2026-11-17, [DEC-035](HIL_DECISIONS.md)).** A stay night (a UTC-midnight calendar date, [src/lib/dates.ts](../src/lib/dates.ts)) qualifies for a code's discount only if it satisfies every bound the code has set: `validFrom ≤ night ≤ validUntil` (both inclusive) **and** the night's weekday is in `allowedWeekdays` (same `0=Sun…6=Sat` convention as `PropertyRate.dayOfWeek`). A code with all three fields null (every code before this decision) has no limit — every night qualifies, exactly as before.
 

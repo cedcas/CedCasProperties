@@ -136,6 +136,7 @@ export async function computeBookingQuote(input: {
             validFrom: discount.validFrom,
             validUntil: discount.validUntil,
             allowedWeekdays: parseAllowedWeekdays(discount.allowedWeekdays),
+            minNights: discount.minNights,
           },
           dailyRates
         );

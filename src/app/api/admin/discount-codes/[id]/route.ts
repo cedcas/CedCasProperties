@@ -17,15 +17,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     validFrom?: Date | null;
     validUntil?: Date | null;
     allowedWeekdays?: string | null;
+    minNights?: number | null;
   } = {};
   if (typeof body.isActive === "boolean") data.isActive = body.isActive;
   if ("notes" in body) {
     data.notes = typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null;
   }
 
-  // Limits are edited together — a client sending any one of the three is asking to
-  // set all three (missing ones are treated as "clear this bound").
-  if ("validFrom" in body || "validUntil" in body || "allowedWeekdays" in body) {
+  // Limits are edited together — a client sending any one of the four is asking to
+  // set all four (missing ones are treated as "clear this bound").
+  if ("validFrom" in body || "validUntil" in body || "allowedWeekdays" in body || "minNights" in body) {
     const limitsResult = parseDiscountLimitsInput(body);
     if (!limitsResult.ok) {
       return NextResponse.json({ error: limitsResult.error }, { status: 400 });
@@ -33,6 +34,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     data.validFrom = limitsResult.limits.validFrom;
     data.validUntil = limitsResult.limits.validUntil;
     data.allowedWeekdays = limitsResult.limits.allowedWeekdays;
+    data.minNights = limitsResult.limits.minNights;
   }
 
   const updated = await prisma.discountCode.update({

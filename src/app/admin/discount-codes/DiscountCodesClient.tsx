@@ -25,7 +25,7 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
   const [codes, setCodes] = useState<DiscountCode[]>(initialCodes);
   const [form, setForm] = useState({
     code: "", type: "percentage", value: "", maxUses: "", notes: "",
-    validFrom: "", validUntil: "",
+    validFrom: "", validUntil: "", minNights: "",
   });
   const [allowedWeekdays, setAllowedWeekdays] = useState<number[]>([]);
   const [scope, setScope] = useState<"all" | "specific">("all");
@@ -37,7 +37,7 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
   // Per-row editable notes + limits
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [notesDraft, setNotesDraft] = useState("");
-  const [limitsDraft, setLimitsDraft] = useState({ validFrom: "", validUntil: "" });
+  const [limitsDraft, setLimitsDraft] = useState({ validFrom: "", validUntil: "", minNights: "" });
   const [weekdaysDraft, setWeekdaysDraft] = useState<number[]>([]);
   const [savingNotes, setSavingNotes] = useState(false);
   const [savedNotesId, setSavedNotesId] = useState<number | null>(null);
@@ -50,7 +50,11 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
     }
     setExpandedId(code.id);
     setNotesDraft(code.notes ?? "");
-    setLimitsDraft({ validFrom: toDateInputValue(code.validFrom), validUntil: toDateInputValue(code.validUntil) });
+    setLimitsDraft({
+      validFrom: toDateInputValue(code.validFrom),
+      validUntil: toDateInputValue(code.validUntil),
+      minNights: code.minNights != null ? String(code.minNights) : "",
+    });
     setWeekdaysDraft(parseAllowedWeekdays(code.allowedWeekdays));
     setSavedNotesId(null);
     setLimitsError("");
@@ -68,6 +72,11 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
       setSavingNotes(false);
       return;
     }
+    if (limitsDraft.minNights && (!Number.isInteger(Number(limitsDraft.minNights)) || Number(limitsDraft.minNights) < 2)) {
+      setLimitsError("Minimum nights must be a whole number of 2 or more.");
+      setSavingNotes(false);
+      return;
+    }
     try {
       const res = await fetch(`/api/admin/discount-codes/${code.id}`, {
         method: "PATCH",
@@ -77,6 +86,7 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
           validFrom: limitsDraft.validFrom || null,
           validUntil: limitsDraft.validUntil || null,
           allowedWeekdays: weekdaysDraft,
+          minNights: limitsDraft.minNights ? parseInt(limitsDraft.minNights, 10) : null,
         }),
       });
       const data = await res.json();
@@ -118,6 +128,11 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
       setCreating(false);
       return;
     }
+    if (form.minNights && (!Number.isInteger(Number(form.minNights)) || Number(form.minNights) < 2)) {
+      setError("Minimum nights must be a whole number of 2 or more.");
+      setCreating(false);
+      return;
+    }
     try {
       const res = await fetch("/api/admin/discount-codes", {
         method: "POST",
@@ -132,12 +147,13 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
           validFrom: form.validFrom || null,
           validUntil: form.validUntil || null,
           allowedWeekdays,
+          minNights: form.minNights ? parseInt(form.minNights, 10) : null,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Failed to create code");
       setCodes([data, ...codes]);
-      setForm({ code: "", type: "percentage", value: "", maxUses: "", notes: "", validFrom: "", validUntil: "" });
+      setForm({ code: "", type: "percentage", value: "", maxUses: "", notes: "", validFrom: "", validUntil: "", minNights: "" });
       setAllowedWeekdays([]);
       setScope("all");
       setSelectedPropertyIds([]);
@@ -278,6 +294,18 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
               className={inputCls}
             />
           </div>
+          <div className="col-span-2 sm:col-span-2">
+            <label className={labelCls}>Minimum Nights <span className="normal-case font-normal text-gray-400">(optional — 2 or more)</span></label>
+            <input
+              type="number"
+              min={2}
+              step={1}
+              value={form.minNights}
+              onChange={(e) => setForm({ ...form, minNights: e.target.value })}
+              placeholder="No minimum"
+              className={inputCls}
+            />
+          </div>
           <div className="col-span-2 sm:col-span-4">
             <label className={labelCls}>Allowed Nights <span className="normal-case font-normal text-gray-400">(optional — leave all unchecked for every night)</span></label>
             <div className="flex flex-wrap gap-2">
@@ -356,6 +384,7 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
                     validFrom: code.validFrom,
                     validUntil: code.validUntil,
                     allowedWeekdays: parseAllowedWeekdays(code.allowedWeekdays),
+                    minNights: code.minNights,
                   })}
                 </td>
                 <td className="px-4 py-4 text-gray-500">
@@ -402,6 +431,18 @@ export default function DiscountCodesClient({ initialCodes, properties }: Props)
                           type="date"
                           value={limitsDraft.validUntil}
                           onChange={(e) => setLimitsDraft((p) => ({ ...p, validUntil: e.target.value }))}
+                          className={inputCls}
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-2">
+                        <label className={labelCls}>Minimum Nights <span className="normal-case font-normal text-gray-400">(optional — 2 or more)</span></label>
+                        <input
+                          type="number"
+                          min={2}
+                          step={1}
+                          value={limitsDraft.minNights}
+                          onChange={(e) => setLimitsDraft((p) => ({ ...p, minNights: e.target.value }))}
+                          placeholder="No minimum"
                           className={inputCls}
                         />
                       </div>
