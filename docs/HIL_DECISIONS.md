@@ -1859,6 +1859,123 @@ None
 
 ---
 
+## DEC-039 — Mobile sticky bar observes the real Book button, not the whole quote card; new `view_quote`/`begin_checkout` GA4 events; `book_click` now also wired on the quote CTA
+
+Date: 2026-11-30
+Status: Active. Built on `feature/checkout-funnel-113026` (from `origin/dev` at `0f0e18f`).
+PR opened into `dev`, **not merged**, not released to `main`. No migration — UI + analytics
+only.
+Area: Website | Analytics
+
+### Decision
+Two Owner-approved fixes, shipped together: (1) on the listing page's mobile quote widget,
+the sticky bar's visibility check now watches the actual Book button (`#bc-book-cta`)
+instead of the entire `#book` card, and once a priced/available quote exists it shows the
+stay total and a `Book — ₱X` CTA (the same `bookingCtaLabel()` string, same navigation) in
+place of the default "Check Availability" content — so the total and a primary Book CTA are
+reliably on screen without scrolling once a quote is shown. The card itself is reordered so
+the fee breakdown and CTA sit above the decorative property-details list, and the property's
+existing `pricingNotes.deposit`/`.cancellation` text is now shown near the button. (2) Two
+new GA4 events — `view_quote` (fired once per distinct priced quote) and `begin_checkout`
+(fired on the Book click that actually starts checkout) — and a fix to `book_click`, which
+had never been wired onto the listing-page quote CTA at all.
+
+### Reason
+A GA4 funnel re-run for 27 Oct–29 Nov 2026 (property 532187541) found 35 quote starts
+(`check_availability`) but only 6 checkout starts (no `begin_checkout` existed; the closest
+proxy, `add_payment_info`, had 13 events from 6 users) and 3 completed bookings — the
+quote-to-checkout drop, worst on mobile (27 of 35 quote starts), with no dedicated event to
+measure it. Separately, `book_click`'s user count (3) exactly matched completed bookings
+(3), which was suspicious: the listing-page quote CTA — the button that actually starts
+checkout — had no `data-analytics` attribute at all, so `book_click` was effectively only
+measuring the payment screen's "I've Paid"/Pay buttons, i.e. completers, not checkout
+starters. Investigating the mobile drop found the sticky bar's `IntersectionObserver` watched
+the whole `#book` card for visibility; because that card is tall (price, three date/guest
+fields, fee breakdown, CTA, trust row, details list), its top edge alone (the date pickers)
+could stay intersecting the viewport while the actual total and Book button further down were
+off-screen — suppressing the one surface that could have shown them.
+
+### Implications
+- `isQuoteReady()` (`src/lib/booking-card-cta.ts`) is the single, pure, unit-tested
+  definition of "a quote is showing" — it drives both the sticky bar's variant switch and the
+  `view_quote` fire-once guard, so the two cannot disagree about what counts as a quote.
+- `view_quote`/`begin_checkout` share one param builder (`buildQuoteValueParams()`,
+  `src/lib/ga4-checkout-funnel.ts`) so `property`/`value`/`currency` can't drift in shape
+  between the two events. Neither is a key event — `begin_checkout` is GA4's own recommended
+  name for this step, but marking it a key event would still inflate conversions the same way
+  marking `book_click` would (unchanged rule from [DEC-021](#dec-021--ga4-runs-only-on-the-production-hostname-and-never-on-admin-routes-owner-devices-are-tagged-internal-not-excluded)/[DEC-022](#dec-022--unfinished-checkouts-are-recorded-before-the-booking-exists-and-alerted-after-10-minutes-via-vercel-cron-add_payment_info-is-a-funnel-step-not-a-key-event)).
+- `book_click` now fires at **two** distinct funnel points — the quote-to-checkout CTA
+  (listing page + mobile sticky bar) and the payment-step confirm buttons (unchanged). Reading
+  `book_click` alone no longer cleanly separates "started checkout" from "submitted payment" —
+  use `begin_checkout` for checkout-start and `booking_confirmed`/`purchase` for completion.
+  The payment-step `book_click` attributes were **not** touched, so the existing
+  submission-failure-gap reading (`book_click` immediately before `booking_confirmed`) still
+  holds for that leg specifically.
+- A future mobile widget redesign should keep observing the actual CTA element for
+  visibility logic, not a wrapping container — the bug this fixes is a general trap for any
+  "hide a duplicate control while the real one is visible" pattern on a tall card.
+- `BookingQuoteContext.tsx` (a small React context, not a store) is the precedent for sharing
+  state between a client component mounted inside a server-rendered page and another client
+  component elsewhere in that same page's tree, without duplicating the state owner or
+  lifting everything into the page itself.
+- No change to pricing calculations, `/api/rates`, `/api/availability`, payment methods, or
+  booking statuses. No DEC-034 regression — the listing-page CTA still does not gate on a
+  rules-agreement checkbox.
+
+### Supersedes
+None
+
+---
+
+## DEC-040 — Every blog article carries a sitewide "Check availability" CTA (after the intro, and at the end), linking to direct booking with a fixed UTM set
+
+Date: 2026-11-30
+Status: Active. `hil-seo` v1.1.11 artifact built (`content/seo/runs/113026/`), **pending
+Owner upload** — not yet live on `blog.haveninlipa.com`.
+Area: Blog
+
+### Decision
+On `blog.haveninlipa.com`, every singular published post gets a clear, obvious "Check
+availability" call to action — a short line plus a button — injected after the intro
+paragraph and again at the end of the article, linking to
+`https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`.
+No other UTM params are added. The CTA is independent of (and must not alter) the separate
+Stay Match plugin's own mid-article "Where to stay" card on enrolled posts. Implemented as
+a new `hil-seo` module, `includes/article-cta.php` (filter `hil_seo_article_cta`, default
+on), render-time only via `the_content` — no post content is written to the database.
+
+### Reason
+The blog theme's header already has a "Book Now" button to `/properties`, but it carries
+no UTM tagging and is easy to miss while reading an article. Cedric approved adding an
+in-article CTA so blog readers have an obvious, trackable path to direct booking without
+waiting to reach the end of the page or scroll back to the header, and so blog-driven
+booking traffic can be attributed via a fixed UTM set rather than conflated with other
+referral paths.
+
+### Implications
+- `includes/article-cta.php` runs at `the_content` priority 5 — ahead of `wpautop` and
+  ahead of Stay Match's own `the_content` filter — so its "after the intro" insertion point
+  is always the article's real first paragraph, not a paragraph that happens to land inside
+  a Stay Match card. Both blocks are independent, self-contained elements; neither strips,
+  wraps, or replaces the other.
+- The three named UTM params (`utm_source=blog`, `utm_medium=cta`, `utm_campaign=article`)
+  are the approved set for this CTA specifically — a future UTM scheme for a different blog
+  surface (e.g. a future link-in-bio page, out of scope here) needs its own decision, not an
+  assumed extension of this one.
+- Copy is fixed and reviewed against `SEO-DEC-013`–`018`: no rates, prices, promo codes,
+  Wi-Fi mentions, Airbnb links, or names in either CTA block.
+- **PHP could not be verified in the session that built this artifact** — no `php` CLI was
+  available, so `php -l` and the new standalone test
+  (`content/seo/runs/113026/tests/test-article-cta.php`) could not be run. Verify both
+  before, or immediately after, the Owner upload.
+- Deploy note: `content/seo/runs/113026/HIL_SEO_v1.1.11_Deploy_Note.md`. Rollback: re-upload
+  the 1.1.10 zip in `content/seo/runs/102226/`.
+
+### Supersedes
+None
+
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`

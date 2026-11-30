@@ -1,6 +1,13 @@
 # Haven in Lipa — SEO Specification
 
-> **Last updated:** 2026-11-12 (§8, §11 — the October SEO review's site-fix items #8–12,
+> **Last updated:** 2026-11-30 (§9 — `hil-seo` v1.1.11 artifact built, Owner-approved
+> same day (Cedric): new `includes/article-cta.php` module injects a sitewide "Check
+> availability" CTA after the intro and at the end of every published blog article,
+> linking to `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`;
+> artifact in `content/seo/runs/113026/`, pending Owner upload. Also reconciled: v1.1.9
+> and v1.1.10, both previously recorded as artifacts pending upload, are **confirmed live**
+> on `blog.haveninlipa.com` as of this session.)
+> Prior: 2026-11-12 (§8, §11 — the October SEO review's site-fix items #8–12,
 > `feature/haven-chat-batch-111226`, Cedric pre-approved, [DEC-033](HIL_DECISIONS.md)):
 > §8 — 301 redirects shipped for every `blog.haveninlipa.com` post slug previously 404ing
 > on the main site (`src/lib/blog-redirect-slugs.ts`). §11 — `PropertyGallery`'s fallback
@@ -284,8 +291,10 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   quality (`DEC-009`) — investment here targets GSC hygiene, not a rich card.
 - Blog schema now renders from `hil-seo`'s schema module once on; not independently
   detailed beyond the parity-check summary in §5.
-- **2026-10-16, `hil-seo` v1.1.9 (artifact built, `content/seo/runs/101626/`, pending
-  Owner upload):** the Organization `sameAs` gains the YouTube channel
+- **2026-10-16, `hil-seo` v1.1.9 — confirmed live on `blog.haveninlipa.com` as of the
+  2026-11-30 session** (along with v1.1.10's Airbnb-anchor fix, §9 below originally
+  recorded both as artifacts pending upload; both are now live): the Organization `sameAs`
+  gains the YouTube channel
   (`youtube.com/@Haven-in-Lipa`) and corrects the TikTok entry, which was never a live
   handle (`@haven_inlipa` → `@haven.in.lipa`). A new, independent front-end module
   (`includes/social-links.php`, filter `hil_seo_fix_social_links`) also corrects three
@@ -297,6 +306,17 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   entry — already documented there as not fully aligned with the blog's Organization
   graph (Airbnb-entry gap, `HIL_COMPLETION_LOG.md` 2026-10-10 entry); this widens that gap
   by one more field pending a separate, Owner-approved app-side change.
+- **2026-11-30, `hil-seo` v1.1.11 (artifact built, `content/seo/runs/113026/`, pending
+  Owner upload; Owner-approved same day, Cedric):** a new, independent front-end module
+  (`includes/article-cta.php`, filter `hil_seo_article_cta`) injects a sitewide "Check
+  availability" call to action — a short line plus a button — after the intro paragraph
+  and again at the end of every singular, published blog post, linking to
+  `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`.
+  Render-time only via `the_content` (priority 5); no post content written to the
+  database; coexists with the separate Stay Match plugin's own mid-article card without
+  altering it. Not schema/structured-data — recorded here alongside the other `hil-seo`
+  module entries for one place to look up the plugin's current module list. Detail:
+  [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md).
 
 ### Durable decision (this migration)
 - Schema ownership boundaries above are **unchanged**. `content/seo/schema/` (new, empty

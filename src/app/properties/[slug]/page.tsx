@@ -8,6 +8,7 @@ import PropertyGallery from "@/components/ui/PropertyGallery";
 import ScrollReveal from "@/components/ui/ScrollReveal";
 import BookingCard from "@/components/ui/BookingCard";
 import StickyBookingBar from "@/components/ui/StickyBookingBar";
+import { BookingQuoteProvider } from "@/components/ui/BookingQuoteContext";
 import Testimonials from "@/components/sections/Testimonials";
 import { buildPropertyJsonLd } from "@/lib/property-schema";
 import { socialMetadata, stripBrandSuffix } from "@/lib/seo-metadata";
@@ -221,6 +222,11 @@ export default async function PropertyDetailPage({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <ScrollReveal />
+      {/* BookingQuoteProvider (DEC-039) shares the quote (dates/guests/total)
+          between BookingCard below and the mobile StickyBookingBar further
+          down, without a second BookingCard instance or a client-state
+          rewrite of this server component. */}
+      <BookingQuoteProvider>
       <Navbar />
       <main className="bg-offwhite min-h-screen">
 
@@ -325,6 +331,8 @@ export default async function PropertyDetailPage({
               initialCheckIn={qCheckIn ?? ""}
               initialCheckOut={qCheckOut ?? ""}
               initialGuests={initialGuests}
+              depositNote={pricingNotes.deposit}
+              cancellationNote={pricingNotes.cancellation}
             />
           </div>
 
@@ -685,6 +693,7 @@ export default async function PropertyDetailPage({
           maxGuests={property.maxGuests}
         />
       )}
+      </BookingQuoteProvider>
 
       <Footer />
     </>
