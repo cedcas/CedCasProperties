@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-11-30 — Cozy 1BR: seed/prose rate correction to ₱1,500 (content/cozy-rate-1500-113026)
+
+Area: Website
+
+Status: Cedric (Owner) confirmed at 7:26 PM CT (America/Chicago) on 2026-11-30 that the
+Cozy 1BR nightly rate is **₱1,500, not ₱1,800** — resolving the leftover seed drift
+flagged as a follow-up in the Mickey Sleeps 11/15 entry below. The official B34 (Original
+Haven) rates are now **Cozy 1BR ₱1,500 and Spacious 2BR ₱2,800** (Spacious seed already
+matched live; unchanged). Production's `pricePerNight` was already `1500`, and the public
+listing page already rendered ₱1,500 everywhere via `normalizePricingProse()` rewriting
+stale tokens at render time. This PR corrects the underlying seed/source prose in
+`prisma/property-content/b34-content.ts` (`seoDescription`, `heroSummary`,
+`pricingNotes.rate`) and the two frozen test fixtures that still carried the stale
+₱1,800 seed prose (`src/lib/__tests__/fixtures/drive-time-pre-post-26.json`,
+`src/lib/__tests__/fixtures/b34-speed-pre-post-105.json`) so a future reseed can no
+longer write ₱1,800 back. No ₱1,800 replacement rule existed in
+`src/lib/listing-presentation-fixes.ts` for Cozy, so none was added. **No production
+database write, no migration** — this is a source/content-only fix. PR opened into
+`dev`, **not merged, not released to `main`** unless checks were already green.
+
 ## 2026-11-30 — Mickey Sleeps 11 and 15: seed/prose rate correction to ₱4,500 and ₱6,500 (content/mickey-sleeps11-15-rates-113026)
 
 Area: Website
@@ -25,8 +45,8 @@ and `6500` for these two listings, and the public listing pages already rendered
 rates via `normalizePricingProse()` rewriting stale tokens at render time. **No
 production database write, no migration** — this is a source/content-only fix. Leftover
 seed drift remains for the Cozy 1BR (seed says ₱1,800, live is ₱1,500) — flagged as
-follow-up, not fixed by this PR. PR opened into `dev`, **not merged, not released to
-`main`.**
+follow-up, not fixed by this PR. (Resolved same day — see the Cozy 1BR entry above.) PR
+opened into `dev`, **not merged, not released to `main`.**
 
 ## 2026-11-30 — Mickey Sleeps 7: seed/prose rate correction to ₱2,500 (content/mickey-sleeps7-rate-2500-113026)
 
