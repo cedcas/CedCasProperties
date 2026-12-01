@@ -260,10 +260,10 @@ export const ONE_BR: PropertySeoContent = {
   seoTitle:
     "Cozy 1BR Vacation Rental in Lipa City, Batangas — Fiber WiFi at 500+ Mbps | Haven in Lipa",
   seoDescription:
-    "Cozy 1-bedroom vacation rental in Lipa City. Sleeps 5, full kitchen, fiber WiFi at 500+ Mbps, Netflix, solar power. ₱1,800/night. Book direct, save 15–20%.",
+    "Cozy 1-bedroom vacation rental in Lipa City. Sleeps 5, full kitchen, fiber WiFi at 500+ Mbps, Netflix, solar power. ₱1,500/night. Book direct, save 15–20%.",
   tagline: "For couples and remote workers — sleeps 5",
   heroSummary:
-    "A one-bedroom vacation rental in a quiet gated village in Lipa City, Batangas — designed for couples, solo digital nomads, and small group stays. Sleeps up to 5, full kitchen, fiber WiFi at 500+ Mbps (speed-tested), Netflix Premium, solar-powered backup, and parking inside the village. From ₱1,800 per night. Thirty-two verified guest reviews. One hour from Manila via SLEX/STAR Tollway.",
+    "A one-bedroom vacation rental in a quiet gated village in Lipa City, Batangas — designed for couples, solo digital nomads, and small group stays. Sleeps up to 5, full kitchen, fiber WiFi at 500+ Mbps (speed-tested), Netflix Premium, solar-powered backup, and parking inside the village. From ₱1,500 per night. Thirty-two verified guest reviews. One hour from Manila via SLEX/STAR Tollway.",
   description:
     "This is the unit guests rebook. Couples on weekend getaways, remote workers logging Manila hours from a quieter address, single travelers who want a real apartment instead of a hotel room. The 1BR has a way of getting under people's skin — they come for one weekend and start asking about monthly rates.\n\nThe bedroom is genuinely restful. The kitchen is fully equipped, not symbolic. The WiFi runs at 500+ Mbps tested speeds, and during brownouts the solar backup keeps essentials running. The village is gated, quiet by 9 PM, and about 20 minutes by car from SM Lipa for groceries.\n\nIt's not a luxury suite. It's a comfortable, well-equipped private home. That turns out to be exactly what most people actually want.",
   bestForSegments: [
@@ -390,7 +390,7 @@ export const ONE_BR: PropertySeoContent = {
     notes: ["Maximum guests strictly enforced"],
   },
   pricingNotes: {
-    rate: "₱1,800 per night",
+    rate: "₱1,500 per night",
     weeklyDiscount: "Weekly stays (7+ nights): ask about the discount when you message",
     monthlyDiscount:
       "Monthly stays (28+ nights): dedicated remote-work rate available — message for terms",
