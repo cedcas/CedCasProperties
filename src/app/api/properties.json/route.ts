@@ -6,7 +6,8 @@ import { extraGuestFeeApplies, normalizePricingProse } from "@/lib/occupancy";
 // Consumed by the WordPress blog (blog.haveninlipa.com) so in-article property
 // recommendations read live DB values instead of prices hardcoded at authoring
 // time. ~29 articles currently hardcode rates and several are already wrong
-// (the sleeps-15 house is published at ₱7,000 against a DB value of ₱6,500).
+// (e.g. articles published against the sleeps-15 house's old ₱7,000 figure,
+// vs. the current DB value of ₱6,500).
 // This feed is the single source of truth that retires that whole bug class.
 //
 // Posture matches /api/calendar/[slug]: public, unauthenticated, and carrying
