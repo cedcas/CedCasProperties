@@ -169,7 +169,8 @@ export const SPEED_RULES: Record<string, SpeedRules> = {
       { old: "fiber up to 520 Mbps, garage", new: "fiber at 500+ Mbps, garage" },
     ],
     heroSummary: [
-      { old: "dedicated fiber internet up to 520 Mbps. From ₱2,400 per night", new: "dedicated fiber internet at 500+ Mbps. From ₱2,400 per night" },
+      { old: "dedicated fiber internet up to 520 Mbps. From ₱2,400 per night", new: "dedicated fiber internet at 500+ Mbps. From ₱2,500 per night" },
+      { old: "dedicated fiber internet at 500+ Mbps. From ₱2,400 per night", new: "dedicated fiber internet at 500+ Mbps. From ₱2,500 per night" },
     ],
     description: [
       { old: "The fiber, up to 520 Mbps, means everyone streams", new: "The fiber, 500+ Mbps, means everyone streams" },

@@ -152,17 +152,17 @@ const SHARED_FAQS_TAIL: PropertyFaq[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Sleeps 7 — 1-bedroom configuration (₱2,400/night, covers 5, max 7)
+// Sleeps 7 — 1-bedroom configuration (₱2,500/night, covers 5, max 7)
 // ---------------------------------------------------------------------------
 export const SLEEPS_7: PropertySeoContent = {
   slug: "mickey-in-lipa--family-staycation--sleeps-7",
   seoTitle:
     "Mickey-Themed Family Staycation House in Lipa City — Sleeps 7 | Haven in Lipa",
   seoDescription:
-    "Mickey-themed 1-bedroom staycation house in Bella Vita, Lipa City. Sleeps 7, full kitchen, fiber at 500+ Mbps, garage. From ₱2,400/night. Book direct.",
+    "Mickey-themed 1-bedroom staycation house in Bella Vita, Lipa City. Sleeps 7, full kitchen, fiber at 500+ Mbps, garage. From ₱2,500/night. Book direct.",
   tagline: "For families with kids — up to 7",
   heroSummary:
-    "A private, Mickey-themed staycation house in the gated Bella Vita subdivision, Lipa City, Batangas — the whole house is yours, not a room or a unit. Built for couples, small families, and groups of up to 7. Master bedroom with a queen bed, a day bed and floor mattresses for the kids, a full kitchen, dining area, living room, garage parking, and dedicated fiber internet at 500+ Mbps. From ₱2,400 per night (covers 5 guests; an extra per-guest fee for the 6th and 7th). One hour from Manila via SLEX/STAR Tollway.",
+    "A private, Mickey-themed staycation house in the gated Bella Vita subdivision, Lipa City, Batangas — the whole house is yours, not a room or a unit. Built for couples, small families, and groups of up to 7. Master bedroom with a queen bed, a day bed and floor mattresses for the kids, a full kitchen, dining area, living room, garage parking, and dedicated fiber internet at 500+ Mbps. From ₱2,500 per night (covers 5 guests; an extra per-guest fee for the 6th and 7th). One hour from Manila via SLEX/STAR Tollway.",
   description:
     "This is the smallest of the three Mickey in Lipa configurations — and the right size for a couple, a small family, or a barkada of up to seven who want a whole house instead of a hotel room.\n\nYou get exclusive access to the entire two-floor house: the master bedroom with a queen bed, a living room with a day bed, floor mattresses for the kids, a full kitchen, a dining area, and a garage. The Mickey-inspired décor and photo-worthy corners are a hit with kids (and the adults who pretend they aren't). The fiber, 500+ Mbps, means everyone streams and scrolls without the buffering arguments.\n\nIt sits in a quiet, family-friendly gated subdivision close to cafés, restaurants, and the SM Lipa area. For bigger groups, the same house is offered in larger configurations that open up the bunk rooms.",
   bestForSegments: [
@@ -246,7 +246,7 @@ export const SLEEPS_7: PropertySeoContent = {
       "Maximum guests strictly enforced for safety",
     ],
   },
-  pricingNotes: SHARED_PRICING("₱2,400 per night (covers 5 guests)"),
+  pricingNotes: SHARED_PRICING("₱2,500 per night (covers 5 guests)"),
   propertyFaqs: [
     {
       question: "How many guests can stay?",
