@@ -4,6 +4,77 @@
 
 ---
 
+## 2026-11-30 — Promo codes: optional minimum-nights gate (feature/promo-min-nights-113026)
+
+Area: Website
+
+Status: Built and tested on `feature/promo-min-nights-113026` (from `dev` at `0f0e18f`,
+which equals production `main` / PR #127), Cedric approved 2026-11-30 (America/Chicago)
+(DEC-038). Lint, `tsc --noEmit`, and `npx vitest run` clean (282 files / 5,406 tests across
+all three timezone projects, 60 new). No `.env` file was read; no `npm run build`/Prisma
+`db push`/`migrate`/`seed`/`db:migrate` command was run against any database — only
+`npx prisma generate` (codegen only, no DB connection). `npm run test:migrations` was not
+run — it requires a loopback MariaDB server (`TEST_DATABASE_SERVER_URL`), not available in
+this sandbox. PR opened into `dev`, **not merged, not released to `main`.**
+
+### Outcome
+`DiscountCode` gains one more optional column — `minNights` (`Int?`) — a gate on the whole
+stay length, additional to (and checked before) [DEC-035](HIL_DECISIONS.md)'s per-night
+mixed-stay rule. If set, and the stay has fewer nights than `minNights`, the code is
+rejected outright with a message naming the minimum (e.g. "This code needs a stay of at
+least 7 nights.") — never a partial discount, never a silent full-price charge. `null`
+(every code before this decision) has no minimum; existing codes are unaffected. See
+[DEC-038](HIL_DECISIONS.md) for the full rule and reasoning, including why a booking
+amendment treats a `minNights` violation more strictly than a DEC-035 weekday/date mismatch.
+
+### Material Changes
+- **Migration `prisma/migrations/20261130190000_add_discount_code_min_nights/`** — additive
+  only (one nullable column, no default, no backfill). **Not applied to any database by
+  this PR** — per DEC-026, an operator must run it against dev before the merge-to-`dev`
+  build passes the release gate, and the Owner must approve and run it against production
+  before any future release to `main`.
+- **`src/lib/promo.ts`** — `DiscountLimits` gains `minNights`; `evaluatePromoDiscount` checks
+  it first (a stay shorter than the minimum rejects before the DEC-035 per-night logic
+  runs); new `buildMinNightsRejectionMessage(minNights)`; `describeDiscountLimits` appends
+  `"min N nights"` when set; `parseDiscountLimitsInput` validates/normalizes `minNights`
+  (integer ≥ 2 only; blank/empty/omitted → `null`; 0, negative, 1, or non-integer rejected).
+- **`src/lib/booking-quote.ts`** and **`POST /api/discount-codes/validate`** — both pass the
+  code's `minNights` through to `evaluatePromoDiscount`, so preview and booking cannot drift.
+- **`src/lib/booking-amendment.ts`** — `buildReview()` re-checks `minNights` whenever an
+  amendment changes `checkIn`/`checkOut` on a booking with an already-applied discount code:
+  if the amended stay no longer meets that code's `minNights`, the amendment is rejected
+  outright (every pricing mode), with the same message — unlike the DEC-035 weekday/date
+  precedent, which leaves a "preserve"-mode booking's stored discount untouched even if a
+  reference re-quote would now fail it.
+- **Admin `/admin/discount-codes`** (`DiscountCodesClient.tsx`,
+  `POST /api/admin/discount-codes`, `PATCH /api/admin/discount-codes/[id]`) — a "Minimum
+  Nights" number field on create and on the per-row edit panel; the **Limits** column shows
+  it via `describeDiscountLimits`. Validation shared with the pure helper.
+- **Tests**: `src/lib/__tests__/promo.test.ts` (new cases covering all 6 required scenarios
+  — rejects below minimum naming N, accepts at/above the minimum, null/omitted unaffected,
+  combined with a weekday/date limit including the minimum-checked-first ordering and the
+  zero-qualifying-nights case, admin parse blank/valid/0/negative/non-integer), plus new
+  cases in `src/lib/__tests__/booking-quote.test.ts` and
+  `src/lib/__tests__/discount-codes-validate-route.test.ts`. The booking-amendment minNights
+  guard has no new unit test — exercising `buildReview()` needs a much larger Prisma mock
+  surface than the existing pure `booking-amendment.test.ts` covers, and there was no
+  existing DEC-035 amendment unit test to extend; it is covered only by code review and by
+  `src/lib/__tests__/db/booking-amendment.dbtest.ts` (DB-backed, `npm run test:db`, not run
+  in this sandbox per the task's no-DB constraint) — flagged as a residual gap, not silently
+  skipped.
+- **Haven**: not touched; re-verified by inspection (`get_quote`/`find_stay` in
+  `src/lib/haven/tools.ts` still never pass `discountCode`).
+
+### Outstanding — operator/Owner action required
+The Owner applied migration `20261130190000_add_discount_code_min_nights` to the **dev**
+database (`u694568445_cedcasprop_dev`) on 2026-11-30 at 5:40 PM America/Chicago; `prisma
+migrate status` is up to date on dev. It has **not** been applied to production. After this
+PR is merged to `dev`, do **not** release `dev`→`main` until the Owner applies the same
+migration to production. Then Cedric creates `WEEK10` (10% off, `minNights` 7) and
+`MONTH20` (20% off, `minNights` 30) in `/admin/discount-codes` — not done by this PR.
+
+---
+
 ## 2026-11-30 — `hil-seo` 1.1.11: sitewide "Check availability" blog article CTA (content/hil-seo-1.1.11-blog-cta-113026)
 
 Area: Blog | SEO
@@ -99,7 +170,6 @@ None outstanding — Owner phone test plan (dev.haveninlipa.com, mobile: confirm
 CTA visible without scrolling after a quote, dates/guests carried into checkout,
 Payment/Cancellation lines near the button, and `?ga_debug=1` + GA4 DebugView for
 `view_quote`/`book_click`/`begin_checkout`) is in the PR description.
-
 ---
 
 ## 2026-11-24 — Admin promo-code list crash after creating/editing a code with date limits (fix/promo-code-admin-client-crash-112426)

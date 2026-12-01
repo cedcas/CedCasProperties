@@ -1859,6 +1859,95 @@ None
 
 ---
 
+## DEC-038 — Discount codes gain an optional minimum-nights gate on the whole stay, additional to DEC-035's per-night mixed-stay rule
+
+Date: 2026-11-30
+Status: Active. Built on `feature/promo-min-nights-113026` (from `dev` at `0f0e18f`, which
+equals production `main` / PR #127), Cedric approved 2026-11-30 (America/Chicago). PR
+opened into `dev`, **not merged**; nothing in this decision has reached `dev` or production.
+**New migration `20261130190000_add_discount_code_min_nights` is not applied to any
+database by this PR** — see Implications.
+Area: Website
+
+### Decision
+`DiscountCode` gains one more optional, nullable column: `minNights` (`Int?`). Unlike
+[DEC-035](#dec-035--discount-codes-gain-optional-date-range-and-allowed-weekday-limits-a-mixed-stay-discounts-qualifying-nights-only-and-zero-qualifying-nights-is-a-rejection-not-a-silent-₱0-discount)'s
+`validFrom`/`validUntil`/`allowedWeekdays`, which qualify or disqualify individual stay
+nights, `minNights` is a gate on the length of the **whole stay** — the same paid-night
+count (`checkOut − checkIn`) `computeBookingQuote` already uses. If a code has `minNights`
+set and the stay has fewer nights than that, the code is rejected outright, with a clear
+message naming the minimum (e.g. "This code needs a stay of at least 7 nights.") — never a
+partial discount, and never a silent full-price charge. If the stay meets the minimum,
+DEC-035's mixed-stay rule still runs exactly as before (a date window and/or allowed
+weekdays may still discount only some nights, or reject with zero qualifying nights). Null
+(or unset) `minNights` — every code before this decision — has no minimum, unchanged.
+
+The minimum check runs **first**, inside `evaluatePromoDiscount()`
+([src/lib/promo.ts](../src/lib/promo.ts)) — the same single implementation
+`computeBookingQuote` and `POST /api/discount-codes/validate` both call, so the two can
+never drift. A stay too short for `minNights` is rejected with the minNights message before
+any per-night weekday/date evaluation runs; a stay that meets `minNights` falls through to
+the existing DEC-035 logic unchanged.
+
+**Admin booking amendment (`src/lib/booking-amendment.ts`).** Unlike DEC-035's
+weekday/date limits — which, for a booking that already holds dates, stay "preserve" mode
+(the stored discount is left as-is; a reference quote is shown for comparison only, even
+if it would now fail) — a `minNights` violation is treated more strictly: if an amendment
+changes `checkIn`/`checkOut` and the booking's already-applied code has a `minNights` that
+the amended stay no longer meets, the amendment is **rejected outright** (in both "preserve"
+and "requote" pricing modes), with the same guest/admin-facing message. This is a
+deliberate difference from the weekday/date precedent, not an oversight: an amendment is an
+admin action taken right now, so "leave the old discount attached and just show a mismatched
+reference" was judged a worse outcome for a minimum-nights violation than for a
+partial-discount mismatch — the gate exists specifically so a stay can never be shortened
+underneath an already-attached code.
+
+### Reason
+Cedric wants two codes he will create himself after this ships — `WEEK10` (10% off, 7-night
+minimum) and `MONTH20` (20% off, 30-night minimum) — as examples of a plain "stay long
+enough to earn this discount" rule. Today a code like this would also discount a one-night
+stay, which is not the intended offer. A minimum-nights rule is a different shape of
+constraint than DEC-035's per-night qualifiers: those decide *which nights* of a stay are
+discounted, but neither can express *"don't apply at all unless the stay is at least N
+nights long"* without either discounting a too-short stay at the full rate (wrong) or
+inventing a fractional partial discount for a length requirement (meaningless — a stay
+either is or isn't long enough). A dedicated whole-stay gate, checked before the per-night
+rule, is the correct and minimal extension.
+
+### Implications
+- `evaluatePromoDiscount`/`describeDiscountLimits`/`parseDiscountLimitsInput` (all in
+  `src/lib/promo.ts`, pure, DB-free, unit-tested) gain `minNights` alongside the DEC-035
+  fields; a new `buildMinNightsRejectionMessage(minNights)` provides the guest-facing
+  wording. Any future caller that needs to know whether a code applies to a stay must keep
+  using these, not reimplement the length check inline — the same failure mode DEC-020 and
+  DEC-035 already guard against.
+- `POST /api/discount-codes/validate` and `computeBookingQuote` both pass the code's
+  `minNights` through to `evaluatePromoDiscount` — no new endpoint, no new request field.
+- Admin (`/admin/discount-codes`) gained an optional "Minimum Nights" number field on
+  create and edit, validated by `parseDiscountLimitsInput` (integer ≥ 2 only; blank/empty
+  normalizes to `null`; 0, negative, 1, or a non-integer value is rejected rather than
+  silently coerced — a `minNights` of 1 or less is "no useful minimum"). The **Limits**
+  column (`describeDiscountLimits`) now appends `"min N nights"` when set, e.g. "Sun–Thu,
+  until 18 Dec 2026, min 7 nights".
+- **Migration `20261130190000_add_discount_code_min_nights`** adds the one column —
+  nullable, no default, no backfill, no data written. Per
+  [DEC-026](#dec-026--deployments-never-change-the-schema-migrations-are-version-controlled-applied-by-an-operator-and-enforced-by-a-read-only-release-gate)
+  (migrate-first), an operator must run the dev `deploy` before the merge-to-`dev` Vercel
+  build will pass the release gate, and the Owner must approve and run the equivalent
+  production `deploy` before any future `dev`→`main` release that carries this change. This
+  PR does not run either.
+- After the production migration and release, Cedric creates `WEEK10` (10% off, `minNights`
+  7) and `MONTH20` (20% off, `minNights` 30) in `/admin/discount-codes` — not created by this
+  PR, and not a database write this PR performs.
+- Haven's read-only tools still do not pass a `discountCode` ([DEC-035](#dec-035--discount-codes-gain-optional-date-range-and-allowed-weekday-limits-a-mixed-stay-discounts-qualifying-nights-only-and-zero-qualifying-nights-is-a-rejection-not-a-silent-₱0-discount)'s
+  finding re-verified by inspection) — this decision does not change her behavior.
+
+### Supersedes
+None — purely additive to the `DiscountCode` model and to `evaluatePromoDiscount`, on top of
+[DEC-035](#dec-035--discount-codes-gain-optional-date-range-and-allowed-weekday-limits-a-mixed-stay-discounts-qualifying-nights-only-and-zero-qualifying-nights-is-a-rejection-not-a-silent-₱0-discount).
+
+---
+
 ## DEC-039 — Mobile sticky bar observes the real Book button, not the whole quote card; new `view_quote`/`begin_checkout` GA4 events; `book_click` now also wired on the quote CTA
 
 Date: 2026-11-30
@@ -1973,7 +2062,6 @@ referral paths.
 
 ### Supersedes
 None
-
 ---
 
 ## Migrated SEO Decisions

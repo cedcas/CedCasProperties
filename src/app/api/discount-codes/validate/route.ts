@@ -59,6 +59,7 @@ export async function POST(req: Request) {
         validFrom: discount.validFrom,
         validUntil: discount.validUntil,
         allowedWeekdays: parseAllowedWeekdays(discount.allowedWeekdays),
+        minNights: discount.minNights,
       },
       dailyRates
     );

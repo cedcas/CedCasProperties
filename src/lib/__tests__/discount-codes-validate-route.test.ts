@@ -105,6 +105,32 @@ describe("POST /api/discount-codes/validate", () => {
     expect((await res.json()).error).toBe("Invalid promo code");
   });
 
+  it("DEC-038: minNights rejects a too-short stay naming the minimum", async () => {
+    db.discountCode.findUnique.mockResolvedValue({
+      code: "WEEK10", type: "percentage", value: 10, isActive: true,
+      propertyIds: null, maxUses: null, usageCount: 0, validFrom: null, validUntil: null,
+      allowedWeekdays: null, minNights: 7,
+    });
+    // STAY is a 4-night stay (Thu 17 -> Mon 21).
+    const res = await validate(req({ code: "week10", ...STAY }));
+    const data = await res.json();
+    expect(res.status).toBe(400);
+    expect(data.valid).toBeUndefined();
+    expect(data.error).toBe("This code needs a stay of at least 7 nights.");
+  });
+
+  it("DEC-038: minNights accepts a stay at or above the minimum", async () => {
+    db.discountCode.findUnique.mockResolvedValue({
+      code: "WEEK10", type: "percentage", value: 10, isActive: true,
+      propertyIds: null, maxUses: null, usageCount: 0, validFrom: null, validUntil: null,
+      allowedWeekdays: null, minNights: 4,
+    });
+    const res = await validate(req({ code: "week10", ...STAY }));
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(data).toMatchObject({ valid: true, discountAmount: 400 });
+  });
+
   it("existing behaviour unchanged: inactive code", async () => {
     db.discountCode.findUnique.mockResolvedValue({
       code: "OLD", type: "percentage", value: 10, isActive: false,

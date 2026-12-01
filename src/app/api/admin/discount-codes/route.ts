@@ -17,7 +17,8 @@ export async function POST(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { code, type, value, maxUses, propertyIds, notes, validFrom, validUntil, allowedWeekdays } = await req.json();
+  const { code, type, value, maxUses, propertyIds, notes, validFrom, validUntil, allowedWeekdays, minNights } =
+    await req.json();
 
   if (!code || !type || value === undefined) {
     return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Percentage must be between 1 and 100" }, { status: 400 });
   }
 
-  const limitsResult = parseDiscountLimitsInput({ validFrom, validUntil, allowedWeekdays });
+  const limitsResult = parseDiscountLimitsInput({ validFrom, validUntil, allowedWeekdays, minNights });
   if (!limitsResult.ok) {
     return NextResponse.json({ error: limitsResult.error }, { status: 400 });
   }
@@ -59,6 +60,7 @@ export async function POST(req: Request) {
         validFrom: limitsResult.limits.validFrom,
         validUntil: limitsResult.limits.validUntil,
         allowedWeekdays: limitsResult.limits.allowedWeekdays,
+        minNights: limitsResult.limits.minNights,
       },
     });
     return NextResponse.json(discount);

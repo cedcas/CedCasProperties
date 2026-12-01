@@ -6,6 +6,7 @@ import {
   nightQualifiesForDiscount,
   describeDiscountLimits,
   buildPromoRejectionMessage,
+  buildMinNightsRejectionMessage,
   evaluatePromoDiscount,
   parseDiscountLimitsInput,
 } from "@/lib/promo";
@@ -247,7 +248,7 @@ describe("evaluatePromoDiscount — the DEC-035 mixed-stay rule", () => {
 describe("parseDiscountLimitsInput — admin create/edit validation", () => {
   it("empty input → all null (no limits)", () => {
     const result = parseDiscountLimitsInput({});
-    expect(result).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null } });
+    expect(result).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null, minNights: null } });
   });
 
   it("validFrom after validUntil is rejected", () => {
@@ -267,12 +268,147 @@ describe("parseDiscountLimitsInput — admin create/edit validation", () => {
 
   it("an empty allowedWeekdays array normalizes to null (same as unset)", () => {
     const result = parseDiscountLimitsInput({ allowedWeekdays: [] });
-    expect(result).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null } });
+    expect(result).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null, minNights: null } });
   });
 
   it("stores a sorted, deduped JSON array", () => {
     const result = parseDiscountLimitsInput({ allowedWeekdays: [4, 0, 2, 0] });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.limits.allowedWeekdays).toBe(JSON.stringify([0, 2, 4]));
+  });
+});
+
+// A 6-night, 7-night and 8-night stay at ₱1,000/night, used for the DEC-038 minNights cases.
+const SIX_NIGHTS = Array.from({ length: 6 }, (_, i) => ({ date: `2026-12-${10 + i}`, rate: 1000 }));
+const SEVEN_NIGHTS = Array.from({ length: 7 }, (_, i) => ({ date: `2026-12-${10 + i}`, rate: 1000 }));
+const EIGHT_NIGHTS = Array.from({ length: 8 }, (_, i) => ({ date: `2026-12-${10 + i}`, rate: 1000 }));
+
+describe("evaluatePromoDiscount — the DEC-038 minimum-nights gate", () => {
+  it("1. minNights 7, a 6-night stay is rejected naming 7", () => {
+    const result = evaluatePromoDiscount({ type: "percentage", value: 10, minNights: 7 }, SIX_NIGHTS);
+    expect(result.ok).toBe(false);
+    expect(result.discountAmount).toBe(0);
+    expect(result.rejectionMessage).toBe("This code needs a stay of at least 7 nights.");
+  });
+
+  it("2. minNights 7, a 7-night stay is accepted and discounts the full stay (no other limits)", () => {
+    const result = evaluatePromoDiscount({ type: "percentage", value: 10, minNights: 7 }, SEVEN_NIGHTS);
+    expect(result).toMatchObject({ ok: true, qualifyingNightCount: 7, totalNightCount: 7, discountAmount: 700 });
+  });
+
+  it("3. minNights 7, an 8-night stay is accepted", () => {
+    const result = evaluatePromoDiscount({ type: "percentage", value: 10, minNights: 7 }, EIGHT_NIGHTS);
+    expect(result).toMatchObject({ ok: true, qualifyingNightCount: 8, totalNightCount: 8, discountAmount: 800 });
+  });
+
+  it("4. minNights null/omitted: existing codes are unaffected, a 1-night stay still works as today", () => {
+    const oneNight = [{ date: "2026-12-17", rate: 1000 }];
+    expect(
+      evaluatePromoDiscount({ type: "percentage", value: 10 }, oneNight)
+    ).toMatchObject({ ok: true, discountAmount: 100, totalNightCount: 1 });
+    expect(
+      evaluatePromoDiscount({ type: "percentage", value: 10, minNights: null }, oneNight)
+    ).toMatchObject({ ok: true, discountAmount: 100, totalNightCount: 1 });
+  });
+
+  it("5a. minNights + weekday limit: the minimum is checked first — a too-short stay is rejected with the minNights message, not the weekday one", () => {
+    // 6 nights, but a Sun-Thu-only code — some nights would qualify, but the stay itself is too short.
+    const result = evaluatePromoDiscount(
+      { type: "percentage", value: 10, minNights: 7, allowedWeekdays: [0, 1, 2, 3, 4] },
+      SIX_NIGHTS
+    );
+    expect(result.ok).toBe(false);
+    expect(result.rejectionMessage).toBe("This code needs a stay of at least 7 nights.");
+  });
+
+  it("5b. minNights satisfied + weekday limit: DEC-035 mixed-stay rules still apply on top", () => {
+    // 8 nights (meets minNights 7), Sun-Thu-only code: half the nights (Fri/Sat pairs) don't qualify.
+    const result = evaluatePromoDiscount(
+      { type: "percentage", value: 10, minNights: 7, allowedWeekdays: [0, 1, 2, 3, 4] },
+      EIGHT_NIGHTS.map((n, i) => ({ ...n, date: `2026-12-${14 + i}` })) // Mon 14 .. Mon 21
+    );
+    expect(result.ok).toBe(true);
+    expect(result.totalNightCount).toBe(8);
+    expect(result.qualifyingNightCount).toBeLessThan(8);
+  });
+
+  it("5c. minNights satisfied but zero qualifying nights still rejects with the DEC-035 message", () => {
+    // 7 nights, all Fri/Sat-only weekends (constructed), Sun-Thu-only code qualifies none.
+    const friSatOnly = [
+      { date: "2026-12-18", rate: 1000 }, // Fri
+      { date: "2026-12-19", rate: 1000 }, // Sat
+      { date: "2026-12-25", rate: 1000 }, // Fri
+      { date: "2026-12-26", rate: 1000 }, // Sat
+      { date: "2027-01-01", rate: 1000 }, // Fri
+      { date: "2027-01-02", rate: 1000 }, // Sat
+      { date: "2027-01-08", rate: 1000 }, // Fri
+    ];
+    const result = evaluatePromoDiscount(
+      { type: "percentage", value: 10, minNights: 7, allowedWeekdays: [0, 1, 2, 3, 4] },
+      friSatOnly
+    );
+    expect(result.ok).toBe(false);
+    expect(result.rejectionMessage).toContain("None of the nights in this stay qualify.");
+  });
+});
+
+describe("buildMinNightsRejectionMessage", () => {
+  it("names the minimum, pluralized", () => {
+    expect(buildMinNightsRejectionMessage(7)).toBe("This code needs a stay of at least 7 nights.");
+    expect(buildMinNightsRejectionMessage(30)).toBe("This code needs a stay of at least 30 nights.");
+  });
+});
+
+describe("describeDiscountLimits — DEC-038 minNights", () => {
+  it("minNights only", () => {
+    expect(
+      describeDiscountLimits({ validFrom: null, validUntil: null, allowedWeekdays: [], minNights: 7 })
+    ).toBe("min 7 nights");
+  });
+  it("minNights combined with a date range", () => {
+    expect(
+      describeDiscountLimits({
+        validFrom: null,
+        validUntil: new Date("2026-12-18T00:00:00Z"),
+        allowedWeekdays: [],
+        minNights: 30,
+      })
+    ).toBe("until 18 Dec 2026, min 30 nights");
+  });
+  it("no limits at all, including minNights unset, still reads 'No date/day limits'", () => {
+    expect(
+      describeDiscountLimits({ validFrom: null, validUntil: null, allowedWeekdays: [], minNights: null })
+    ).toBe("No date/day limits");
+  });
+});
+
+describe("parseDiscountLimitsInput — DEC-038 minNights admin validation", () => {
+  it("6. blank/empty/undefined minNights → null", () => {
+    const blank = parseDiscountLimitsInput({ minNights: "" });
+    expect(blank).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null, minNights: null } });
+    const omitted = parseDiscountLimitsInput({});
+    expect(omitted).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null, minNights: null } });
+    const nullish = parseDiscountLimitsInput({ minNights: null });
+    expect(nullish).toEqual({ ok: true, limits: { validFrom: null, validUntil: null, allowedWeekdays: null, minNights: null } });
+  });
+
+  it("6. 7 → 7", () => {
+    const result = parseDiscountLimitsInput({ minNights: 7 });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.limits.minNights).toBe(7);
+  });
+
+  it("6. 0, negative, 1, and non-integer are rejected", () => {
+    expect(parseDiscountLimitsInput({ minNights: 0 }).ok).toBe(false);
+    expect(parseDiscountLimitsInput({ minNights: -3 }).ok).toBe(false);
+    expect(parseDiscountLimitsInput({ minNights: 1 }).ok).toBe(false);
+    expect(parseDiscountLimitsInput({ minNights: 2.5 }).ok).toBe(false);
+    expect(parseDiscountLimitsInput({ minNights: "abc" }).ok).toBe(false);
+  });
+
+  it("6. 2 is the smallest accepted minNights", () => {
+    const result = parseDiscountLimitsInput({ minNights: 2 });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.limits.minNights).toBe(2);
   });
 });
