@@ -4,6 +4,50 @@
 
 ---
 
+## 2026-11-30 — Mickey Sleeps 11 and 15: seed/prose rate correction to ₱4,500 and ₱6,500 (content/mickey-sleeps11-15-rates-113026)
+
+Area: Website
+
+Status: Cedric (Owner) confirmed at 7:07 PM CT (America/Chicago) on 2026-11-30 that Mickey
+in Lipa's official nightly rates are **Sleeps 7 ₱2,500, Sleeps 11 ₱4,500, Sleeps 15
+₱6,500** — this is now the source of truth for those three rates. Sleeps 7 was already
+corrected in the prior PR (`content/mickey-sleeps7-rate-2500-113026`); this PR corrects
+the remaining seed/source prose for Sleeps 11 (seed said ₱4,200) and Sleeps 15 (seed said
+₱7,000) in `prisma/property-content/mickey-content.ts` (block comment, `seoDescription`,
+`heroSummary`, `pricingNotes` for both configurations) and extends the historical
+replacement table in `src/lib/listing-presentation-fixes.ts` (new rules so prose that
+already had the fiber-speed correction applied, but still carried the stale price, is
+also corrected) so a future reseed can no longer write ₱4,200 or ₱7,000 back. Also
+updates the drive-time test fixture
+(`src/lib/__tests__/fixtures/drive-time-pre-post-26.json`) and a stale code comment in
+`src/app/api/properties.json/route.ts`. Production's `pricePerNight` was already `4500`
+and `6500` for these two listings, and the public listing pages already rendered the live
+rates via `normalizePricingProse()` rewriting stale tokens at render time. **No
+production database write, no migration** — this is a source/content-only fix. Leftover
+seed drift remains for the Cozy 1BR (seed says ₱1,800, live is ₱1,500) — flagged as
+follow-up, not fixed by this PR. PR opened into `dev`, **not merged, not released to
+`main`.**
+
+## 2026-11-30 — Mickey Sleeps 7: seed/prose rate correction to ₱2,500 (content/mickey-sleeps7-rate-2500-113026)
+
+Area: Website
+
+Status: Cedric (Owner) confirmed 2026-11-30 (America/Chicago) that Mickey in Lipa's
+7-guest nightly rate is **₱2,500, not ₱2,400** — resolving the Needs-Cedric item queued
+in the 2026-11-23 week report / 2026-11-29 daily report. Production's `pricePerNight`
+was already `2500` (the rate changed silently on 2026-08-15, per the Blog Technical
+Specification's record of that drift), and the public listing page already rendered
+₱2,500 everywhere via `normalizePricingProse()` rewriting stale tokens at render time.
+This PR corrects the underlying seed/source prose in
+`prisma/property-content/mickey-content.ts` (comment, `seoDescription`, `heroSummary`,
+`pricingNotes`) and the historical replacement table in
+`src/lib/listing-presentation-fixes.ts` so a future reseed or content correction can no
+longer write the stale ₱2,400 figure back. **No production database write, no migration**
+— this is a source/content-only fix. Leftover seed drift remains for sleeps-11
+(seed says ₱4,200, live is ₱4,500) and sleeps-15 (seed says ₱7,000, live is ₱6,500) —
+flagged as follow-up, not fixed by this PR. PR opened into `dev`, **not merged, not
+released to `main`.**
+
 ## 2026-11-30 — Promo codes: optional minimum-nights gate (feature/promo-min-nights-113026)
 
 Area: Website
