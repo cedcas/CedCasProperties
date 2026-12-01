@@ -185,7 +185,8 @@ export const SPEED_RULES: Record<string, SpeedRules> = {
   },
   "mickey-in-lipa--family-house--sleeps-11": {
     heroSummary: [
-      { old: "dedicated fiber up to 520 Mbps. From ₱4,200 per night", new: "dedicated fiber at 500+ Mbps. From ₱4,200 per night" },
+      { old: "dedicated fiber up to 520 Mbps. From ₱4,200 per night", new: "dedicated fiber at 500+ Mbps. From ₱4,500 per night" },
+      { old: "dedicated fiber at 500+ Mbps. From ₱4,200 per night", new: "dedicated fiber at 500+ Mbps. From ₱4,500 per night" },
     ],
     description: [
       { old: "dedicated fiber up to 520 Mbps, and a quiet gated subdivision", new: "dedicated fiber at 500+ Mbps, and a quiet gated subdivision" },
@@ -200,7 +201,8 @@ export const SPEED_RULES: Record<string, SpeedRules> = {
   },
   "mickey-in-lipa--full-family-house--sleeps-15": {
     heroSummary: [
-      { old: "garage parking, and dedicated fiber up to 520 Mbps. From ₱7,000 per night", new: "garage parking, and dedicated fiber at 500+ Mbps. From ₱7,000 per night" },
+      { old: "garage parking, and dedicated fiber up to 520 Mbps. From ₱7,000 per night", new: "garage parking, and dedicated fiber at 500+ Mbps. From ₱6,500 per night" },
+      { old: "garage parking, and dedicated fiber at 500+ Mbps. From ₱7,000 per night", new: "garage parking, and dedicated fiber at 500+ Mbps. From ₱6,500 per night" },
     ],
     description: [
       { old: "dedicated fiber up to 520 Mbps, and garage parking", new: "dedicated fiber at 500+ Mbps, and garage parking" },
