@@ -4,6 +4,26 @@
 
 ---
 
+## 2026-11-30 — Mickey Sleeps 7: seed/prose rate correction to ₱2,500 (content/mickey-sleeps7-rate-2500-113026)
+
+Area: Website
+
+Status: Cedric (Owner) confirmed 2026-11-30 (America/Chicago) that Mickey in Lipa's
+7-guest nightly rate is **₱2,500, not ₱2,400** — resolving the Needs-Cedric item queued
+in the 2026-11-23 week report / 2026-11-29 daily report. Production's `pricePerNight`
+was already `2500` (the rate changed silently on 2026-08-15, per the Blog Technical
+Specification's record of that drift), and the public listing page already rendered
+₱2,500 everywhere via `normalizePricingProse()` rewriting stale tokens at render time.
+This PR corrects the underlying seed/source prose in
+`prisma/property-content/mickey-content.ts` (comment, `seoDescription`, `heroSummary`,
+`pricingNotes`) and the historical replacement table in
+`src/lib/listing-presentation-fixes.ts` so a future reseed or content correction can no
+longer write the stale ₱2,400 figure back. **No production database write, no migration**
+— this is a source/content-only fix. Leftover seed drift remains for sleeps-11
+(seed says ₱4,200, live is ₱4,500) and sleeps-15 (seed says ₱7,000, live is ₱6,500) —
+flagged as follow-up, not fixed by this PR. PR opened into `dev`, **not merged, not
+released to `main`.**
+
 ## 2026-11-30 — Promo codes: optional minimum-nights gate (feature/promo-min-nights-113026)
 
 Area: Website

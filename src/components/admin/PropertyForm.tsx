@@ -162,7 +162,7 @@ export default function PropertyForm({
               <CharCount
                 length={form.seoDescription.trim().length}
                 target={SEO_DESCRIPTION_TARGET}
-                note="A nightly price written like ₱2,400/night is updated to the live rate automatically."
+                note="A nightly price written like ₱2,500/night is updated to the live rate automatically."
               />
             </div>
           </div>

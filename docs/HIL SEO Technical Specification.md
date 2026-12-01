@@ -1,6 +1,8 @@
 # Haven in Lipa — SEO Technical Specification
 
-> **Last updated:** 2026-10-16 (`hil-seo` v1.1.9 artifact built — Organization schema
+> **Last updated:** 2026-11-30 (Mickey Sleeps 7's example stale-price token corrected
+> from `₱2,400/night` to `₱2,500/night` — Cedric confirmed ₱2,500 as the official rate;
+> see [HIL_COMPLETION_LOG.md](HIL_COMPLETION_LOG.md)). Prior: 2026-10-16 (`hil-seo` v1.1.9 artifact built — Organization schema
 > `sameAs` gains YouTube and corrects the TikTok handle, completing the fix started on the
 > app side by `LocalBusiness`/`Person` `sameAs` now sourced from one shared constant,
 > `src/lib/social-links.ts` — YouTube added, TikTok URL fixed from `@haven_inlipa` to
@@ -77,7 +79,7 @@ The property-page JSON-LD builder is [src/lib/property-schema.ts](../src/lib/pro
 - **Admin "Search Engine Listing" card:** Admin → Properties → Edit (edit only, not create) now has **SEO Title** and **SEO Description** fields, with a character counter.
   - Soft targets: title 60 characters excluding the auto-appended ` | Haven in Lipa`; description 155.
   - `PUT /api/admin/properties/[id]` normalizes both with `normalizeSeoField()`: trims and collapses whitespace, blank → `null` (the page falls back to generated copy), 300-character hard cap → 400.
-  - Price tokens such as `₱2,400/night` in the description are still rewritten to the live rate by `normalizePricingProse` at render time.
+  - Price tokens such as `₱2,500/night` in the description are still rewritten to the live rate by `normalizePricingProse` at render time.
   - The seeds still overwrite these fields (see "SEO seed commands"), so admin edits made here must be mirrored into `prisma/property-content/*` to survive a re-seed.
 - **Mickey seed descriptions shortened** to 152–157 characters (they were 166–197 as rendered). The live DB rows are updated through the admin fields above, not a script.
 - **Accepted inconsistency (Owner decision, 2026-09-30):** the main site keeps "about one hour from Manila" (property descriptions, `src/lib/faqs.ts`, `/about`, chatbot, DiscoverLipa), while the blog removed numeric Manila travel times (SEO-DEC-023/028). This is not a defect; do not "fix" it without a new Owner decision.
