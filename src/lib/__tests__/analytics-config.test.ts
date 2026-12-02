@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  GA_LINKER_DOMAINS,
   buildEventParams,
   buildGtagConfig,
   hasInternalCookie,
@@ -131,14 +132,21 @@ describe("redactPageLocation / buildGtagConfig", () => {
     expect(redactPageLocation("https://haveninlipa.com/payments")).toBeNull();
   });
 
-  it("builds config params from the context", () => {
+  it("builds config params from the context, always carrying the cross-domain linker", () => {
     const on = { enabled: true, debug: false, internal: false };
-    expect(buildGtagConfig(on, "https://haveninlipa.com/")).toEqual({});
+    expect(buildGtagConfig(on, "https://haveninlipa.com/")).toEqual({
+      linker: { domains: GA_LINKER_DOMAINS },
+    });
     expect(buildGtagConfig({ ...on, internal: true, debug: true }, "https://haveninlipa.com/pay/t")).toEqual({
+      linker: { domains: GA_LINKER_DOMAINS },
       traffic_type: "internal",
       debug_mode: true,
       page_location: "https://haveninlipa.com/pay/[token]",
     });
+  });
+
+  it("the linker covers exactly the main site and the blog", () => {
+    expect(GA_LINKER_DOMAINS).toEqual(["haveninlipa.com", "blog.haveninlipa.com"]);
   });
 
   it("builds event params, context flags winning over caller params", () => {

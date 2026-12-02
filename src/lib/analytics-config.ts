@@ -14,6 +14,18 @@ export const GA_MEASUREMENT_ID = "G-2SV2PXYB7T";
 export const GA_DISABLE_KEY = `ga-disable-${GA_MEASUREMENT_ID}` as const;
 
 /**
+ * Cross-domain linker (2026-12-01 SEO review): the main site and the blog
+ * report to the same GA4 property/measurement ID (blog's `gtag('config', …)`
+ * lives in the WordPress theme head, not this repo), but with no `linker`
+ * config on either side a reader who clicks a blog CTA gets a new client/
+ * session on this domain — a blog-started booking is then credited to
+ * "(direct)" instead of the blog's channel. `linker.domains` decorates
+ * outbound links to `blog.haveninlipa.com` and accepts the `_gl` param on
+ * incoming links from it, keeping the same client/session across the hop.
+ */
+export const GA_LINKER_DOMAINS: readonly string[] = ["haveninlipa.com", "blog.haveninlipa.com"];
+
+/**
  * Exact-match hostname allowlist. Checked at runtime in the browser, so it holds
  * regardless of build env vars — `dev.haveninlipa.com` (a Vercel Preview
  * deployment on a custom domain), `*.vercel.app`, localhost and LAN machine
@@ -127,7 +139,7 @@ export function redactPageLocation(href: string): string | null {
 
 /** Parameters for `gtag('config', GA_MEASUREMENT_ID, …)`. */
 export function buildGtagConfig(ctx: AnalyticsContext, href: string): Record<string, unknown> {
-  const config: Record<string, unknown> = {};
+  const config: Record<string, unknown> = { linker: { domains: GA_LINKER_DOMAINS } };
   if (ctx.internal) config.traffic_type = "internal";
   if (ctx.debug) config.debug_mode = true;
   const redacted = redactPageLocation(href);
