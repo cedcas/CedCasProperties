@@ -2064,6 +2064,48 @@ referral paths.
 None
 ---
 
+## DEC-041 — The main site's gtag config always carries a cross-domain `linker` for `haveninlipa.com` / `blog.haveninlipa.com`
+
+Date: 2026-12-01
+Status: Active. Code live on branch `content/seo-nov-review-site-120126`, **not merged,
+not deployed.**
+Area: Website / Analytics
+
+### Decision
+`buildGtagConfig()` (`src/lib/analytics-config.ts`) always includes
+`linker: { domains: ["haveninlipa.com", "blog.haveninlipa.com"] }` in the parameters passed
+to `gtag('config', GA_MEASUREMENT_ID, …)` on the main site, regardless of debug/internal
+state. This is unconditional, not feature-flagged — cross-domain measurement is a
+correctness property of the shared GA4 property, not an experiment.
+
+### Reason
+The main site and `blog.haveninlipa.com` report to the same GA4 property and measurement
+ID (`G-2SV2PXYB7T`) — the blog's `gtag('config', …)` call is a plain snippet in the
+WordPress theme head, confirmed in `docs/HIL Blog Technical Specification.md`, not Site
+Kit. With no `linker` config on either side, a reader who clicks a blog CTA
+(`includes/article-cta.php`'s fixed `utm_source=blog&utm_medium=cta&utm_campaign=article`
+link, DEC-040) lands on `haveninlipa.com` as a new GA4 client/session, so a booking that
+reader completes is credited to `(direct)` / an Unassigned-adjacent channel instead of the
+blog's channel — the November 2026 GA4 attribution review's starting question.
+
+### Implications
+- This covers only the main site's half of the linker. The blog's `gtag('config', …)` call
+  lives in the WordPress theme head, outside this repo — adding `linker.domains` there, or
+  using GA4 Admin's "Configure your domains" cross-domain feature (the lower-effort,
+  code-free alternative that covers both the decoration and the ingestion side at once), is
+  an Owner/GA4-Admin task, not a `hil-seo` plugin change (the plugin does not inject the
+  GA4 tag — confirmed by grep).
+- Does not change `/pay/*` token redaction, the `/admin` exclusion, the debug-mode or
+  internal-traffic flags, or the GA4 kill switch — `linker` is additive to the existing
+  `buildGtagConfig()` output.
+- `src/lib/__tests__/analytics-config.test.ts` and `analytics-track.test.ts` updated: the
+  prior "no-op context produces an empty config" assertion now expects the linker object
+  unconditionally.
+
+### Supersedes
+None
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`

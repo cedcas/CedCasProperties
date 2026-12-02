@@ -113,8 +113,9 @@ describe.each([
 
     expect(title).toMatch(/Lipa Wedding Destination/);
     expect((title + SUFFIX).length).toBeLessThanOrEqual(60);
-    expect(description).toMatch(/wedding in Lipa/);
+    expect(description).toMatch(/wedding destination in Lipa/);
     expect(description).toMatch(/not the venue/);
+    expect(description.length).toBeGreaterThanOrEqual(140);
     expect(description.length).toBeLessThanOrEqual(160);
 
     expect(meta.alternates?.canonical).toBe("/weddings-accommodation");

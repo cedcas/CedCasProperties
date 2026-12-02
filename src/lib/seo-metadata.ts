@@ -16,6 +16,21 @@ import type { Metadata } from "next";
 
 export const SITE_NAME = "Haven in Lipa";
 
+/**
+ * Absolute home URL, trailing slash included. Next's metadata resolver
+ * (`resolveAbsoluteUrlWithPathname` in `resolve-url.js`) collapses ANY
+ * canonical/og:url value that resolves to the bare root path down to the
+ * origin with no trailing slash — `alternates.canonical: "/"` renders as
+ * `https://haveninlipa.com`, not `.../`, regardless of `trailingSlash` config
+ * (verified against the installed Next 16.1.6; only a project-wide
+ * `trailingSlash: true` in `next.config.ts` would change it, which would also
+ * rewrite every other route's URLs). The sitemap already uses a trailing
+ * slash for `/` (2026-11-12 fix), so home's canonical/og:url is rendered
+ * manually (see `src/app/page.tsx`) using this constant instead, bypassing
+ * that collapsing behavior — 2026-12-01 SEO review.
+ */
+export const HOME_URL = `${(process.env.NEXTAUTH_URL || "https://haveninlipa.com").replace(/\/+$/, "")}/`;
+
 // Trailing brand, as the template would append it or as seeded copy already
 // carries it: "| Haven in Lipa", "— Haven in Lipa", "- Haven in Lipa".
 const BRAND_SUFFIX = /\s*[|—–-]\s*Haven in Lipa\s*$/i;
@@ -38,6 +53,33 @@ export const SEO_TITLE_TARGET = 60; // excludes the " | Haven in Lipa" the templ
 export const SEO_DESCRIPTION_TARGET = 155;
 /** Hard cap the admin API accepts for either field. */
 export const SEO_FIELD_MAX = 300;
+
+/** Exactly what the root layout's `title.template` ("%s | Haven in Lipa") appends. */
+export const TITLE_SUFFIX = " | Haven in Lipa";
+
+/**
+ * Clamps a page title (after `stripBrandSuffix`) so the rendered `<title>` —
+ * this string plus the root layout's `TITLE_SUFFIX` — fits Google's ~60-char
+ * SERP truncation budget (2026-12-01 SEO review: seeded property titles were
+ * rendering at 77–89 chars). Cuts only at a trailing segment/word boundary,
+ * never mid-word, so a long seeded `seoTitle` degrades by dropping trailing
+ * detail (amenity lists, taglines) — the property name and "Lipa City" that
+ * these titles are built to lead with stay intact at the front.
+ */
+export function clampSeoTitle(title: string): string {
+  const budget = SEO_TITLE_TARGET - TITLE_SUFFIX.length;
+  if (title.length <= budget) return title;
+
+  let cut = title.slice(0, budget);
+  const lastSeparator = Math.max(cut.lastIndexOf(" — "), cut.lastIndexOf(" | "), cut.lastIndexOf(", "));
+  if (lastSeparator > 0) {
+    cut = cut.slice(0, lastSeparator);
+  } else {
+    const lastSpace = cut.lastIndexOf(" ");
+    if (lastSpace > 0) cut = cut.slice(0, lastSpace);
+  }
+  return cut.replace(/[\s,;:–—-]+$/, "").trim();
+}
 
 /**
  * Normalizes an admin-submitted seoTitle/seoDescription: trims, maps blank to
