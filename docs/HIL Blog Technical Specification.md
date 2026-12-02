@@ -1,6 +1,6 @@
 # Haven in Lipa — Blog Technical Specification
 
-> **Last updated:** 2026-11-30 (`hil-seo` 1.1.11 artifact built, Owner-approved same day (Cedric) — new `includes/article-cta.php` module injects a sitewide "Check availability" call to action after the intro paragraph and again at the end of every published blog article, linking to `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`; see "`hil-seo` 1.1.11" below; artifact in `content/seo/runs/113026/`, pending Owner upload. **`hil-seo` 1.1.10 is confirmed live** on `blog.haveninlipa.com` as of this session (Organization `sameAs` includes YouTube and the corrected TikTok URL; YouTube icons sit next to TikTok; the theme's Airbnb anchors rewrite to `https://haveninlipa.com/properties`) — this upload goes 1.1.10 → 1.1.11, not from 1.1.8. Prior: 2026-10-22 (`hil-seo` 1.1.10 artifact built, [DEC-030](HIL_DECISIONS.md) — `includes/social-links.php` now also repoints the theme's broken Airbnb anchor (`https://airbnb.com/h/haveninlipa`, confirmed to redirect to Airbnb's generic `/s/homes` search page) to `https://haveninlipa.com/properties`, same scheme/`www`-tolerant rewrite pattern as the existing Instagram/TikTok/Facebook corrections; see "`hil-seo` 1.1.7 / 1.1.8 / 1.1.9 / 1.1.10" below. The live site was still on 1.1.8 at the time — 1.1.9 was built but never uploaded, so 1.1.10 carried 1.1.9's changes forward and that upload went straight from 1.1.8 to 1.1.10; both are now live, per the 2026-11-30 confirmation above). Prior: 2026-10-16 (`hil-seo` 1.1.9 artifact built — Organization schema `sameAs` gains YouTube and corrects the TikTok handle; new `includes/social-links.php` module fixes the theme's hardcoded Facebook/Instagram/TikTok hrefs and adds a YouTube icon — see "`hil-seo` 1.1.7 / 1.1.8 / 1.1.9 / 1.1.10" below; artifact pending Owner upload). Prior: 2026-10-04, latest (Stay Match enrolled on the 12 high-traffic posts). Earlier 2026-10-04, later (Stay Match v1.0.2 confirmed live; coverage finding — the block is absent from the high-traffic posts). Earlier 2026-10-04 (`hil-seo` 1.1.7 blog-homepage description setting, live; 1.1.8 Facebook `sameAs` artifact, pending upload — see the `hil-seo` notes under Front-end performance and title length). Prior: 2026-09-30 (added [Front-end performance and title length](#front-end-performance-and-title-length-2026-09-30): `hil-seo` 1.1.6 title rule, HIL Performance plugin 1.0.2, LiteSpeed/EWWW settings; blog post PageSpeed mobile 65 → 89). Prior: 2026-09-27 evening (Stay Match: `stay_match_click` finding and the v1.0.2 artifact pending WordPress deploy). Earlier 2026-09-27: (Yoast-era wording marked superseded — `hil-seo` v1.1.5 is the sole SEO output since 2026-09-19; added [Publishing workflow — Owner-approved batches](#publishing-workflow--owner-approved-batches-seo-dec-029-2026-09-27)). Prior: 2026-08-26
+> **Last updated:** 2026-12-01 (`hil-seo` 1.1.12 artifact built, Cedric pre-approved same day — new `includes/image-alt.php` module fills in missing/empty `<img alt>` on singular published posts; see "`hil-seo` 1.1.12" below; artifact in `content/seo/runs/120126/`, stacked on the still-unuploaded 1.1.11, pending Owner upload in order. Also this session: confirmed the wedding-guest post's 90-character title is the existing 1.1.6 `hil_seo_fit_title()` rule working as designed (`SEO-DEC-031` already predicted this — "post titles still over 60 characters on their own are an editorial follow-up") rather than a defect; 3 title candidates in the 1.1.12 Deploy Note. Investigated the blog's 25 November GA4 sessions landing with `(not set)` as the landing page — the blog's `gtag('config', …)` call is a plain theme-head snippet (confirmed below under GA4/Site Kit), outside this repo, so no code fix exists here; needs a live DebugView/GA4 Explore check, flagged for the Owner. **No `php` CLI was available this session** — `php -l` and the new `tests/test-image-alt.php` were hand-traced, not executed, same limitation as 1.1.11.) Prior: 2026-11-30 (`hil-seo` 1.1.11 artifact built, Owner-approved same day (Cedric) — new `includes/article-cta.php` module injects a sitewide "Check availability" call to action after the intro paragraph and again at the end of every published blog article, linking to `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`; see "`hil-seo` 1.1.11" below; artifact in `content/seo/runs/113026/`, pending Owner upload. **`hil-seo` 1.1.10 is confirmed live** on `blog.haveninlipa.com` as of this session (Organization `sameAs` includes YouTube and the corrected TikTok URL; YouTube icons sit next to TikTok; the theme's Airbnb anchors rewrite to `https://haveninlipa.com/properties`) — this upload goes 1.1.10 → 1.1.11, not from 1.1.8. Prior: 2026-10-22 (`hil-seo` 1.1.10 artifact built, [DEC-030](HIL_DECISIONS.md) — `includes/social-links.php` now also repoints the theme's broken Airbnb anchor (`https://airbnb.com/h/haveninlipa`, confirmed to redirect to Airbnb's generic `/s/homes` search page) to `https://haveninlipa.com/properties`, same scheme/`www`-tolerant rewrite pattern as the existing Instagram/TikTok/Facebook corrections; see "`hil-seo` 1.1.7 / 1.1.8 / 1.1.9 / 1.1.10" below. The live site was still on 1.1.8 at the time — 1.1.9 was built but never uploaded, so 1.1.10 carried 1.1.9's changes forward and that upload went straight from 1.1.8 to 1.1.10; both are now live, per the 2026-11-30 confirmation above). Prior: 2026-10-16 (`hil-seo` 1.1.9 artifact built — Organization schema `sameAs` gains YouTube and corrects the TikTok handle; new `includes/social-links.php` module fixes the theme's hardcoded Facebook/Instagram/TikTok hrefs and adds a YouTube icon — see "`hil-seo` 1.1.7 / 1.1.8 / 1.1.9 / 1.1.10" below; artifact pending Owner upload). Prior: 2026-10-04, latest (Stay Match enrolled on the 12 high-traffic posts). Earlier 2026-10-04, later (Stay Match v1.0.2 confirmed live; coverage finding — the block is absent from the high-traffic posts). Earlier 2026-10-04 (`hil-seo` 1.1.7 blog-homepage description setting, live; 1.1.8 Facebook `sameAs` artifact, pending upload — see the `hil-seo` notes under Front-end performance and title length). Prior: 2026-09-30 (added [Front-end performance and title length](#front-end-performance-and-title-length-2026-09-30): `hil-seo` 1.1.6 title rule, HIL Performance plugin 1.0.2, LiteSpeed/EWWW settings; blog post PageSpeed mobile 65 → 89). Prior: 2026-09-27 evening (Stay Match: `stay_match_click` finding and the v1.0.2 artifact pending WordPress deploy). Earlier 2026-09-27: (Yoast-era wording marked superseded — `hil-seo` v1.1.5 is the sole SEO output since 2026-09-19; added [Publishing workflow — Owner-approved batches](#publishing-workflow--owner-approved-batches-seo-dec-029-2026-09-27)). Prior: 2026-08-26
 >
 > This spec covers the WordPress blog at `blog.haveninlipa.com` and how the main rental app integrates with it. Core app infrastructure lives in [HIL Website Technical Specification](HIL%20Website%20Technical%20Specification.md); SEO / structured data lives in [HIL SEO Technical Specification](HIL%20SEO%20Technical%20Specification.md).
 >
@@ -153,6 +153,37 @@ Current status of both open items (who's doing what next) is tracked in [HIL_PRO
 
 ---
 
+## GA4 cross-domain attribution (2026-12-01, November SEO review)
+
+- **Cross-domain linker ([DEC-041](HIL_DECISIONS.md)):** the blog's `gtag('config', …)`
+  call is a plain snippet in the theme head (confirmed 2026-09-27, above — not Site Kit),
+  using the same Measurement ID (`G-2SV2PXYB7T`) as the main site's own `gtag('config', …)`
+  call. Neither side carried a `linker` config, so a reader who follows a blog CTA link
+  (`includes/article-cta.php`'s fixed UTM, [DEC-040](HIL_DECISIONS.md)) to `haveninlipa.com`
+  started a new GA4 client/session there, crediting any resulting booking to `(direct)`
+  instead of the blog's channel. The main site's half is now fixed in code — see
+  [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md) →
+  GA4 Analytics Events → Cross-domain linker. **The blog's half is a WordPress theme-head
+  edit, outside this repo and this plugin** (grepped the full `hil-seo` plugin source for
+  `gtag`/`G-`/`dataLayer`/`linker`/`accept_incoming` — zero matches; the plugin does not
+  inject the GA4 tag at all). GA4 Admin's Data Streams → "Configure your domains"
+  cross-domain-measurement feature covers both the decoration and ingestion side without
+  any code change on either domain, and is the lower-effort alternative to a theme-head
+  edit — an Owner/GA4-Admin task either way.
+- **`(not set)` landing pages, investigated, no code fix:** November 2026 GA4 data shows 25
+  organic-search sessions landing on the blog with `(not set)` as the landing page. Because
+  the blog's GA4 tag injection point is the theme head (outside this repo, not this
+  plugin), there is no code here to grep for a defect in page-view timing, caching, or
+  consent interactions — the WordPress theme source isn't in this repo (see Theme, above).
+  This needs a live GA4 DebugView session or an Explore report cross-referencing session
+  source/medium against landing page, which this session couldn't perform. Flagged for the
+  Owner; see the November 2026 SEO review report for the full reasoning and what to check
+  (LiteSpeed Cache page-caching interaction with a per-page `gtag` call, and any
+  consent-management plugin's effect on the first hit of a session, are the two most likely
+  candidates given the theme head is a static snippet, not a dynamic per-page one).
+
+---
+
 ## Blog content audit — 2026-08-15
 
 Chasing a single GSC "Redirect error" surfaced a systemic problem: **article slugs were renamed without updating anything that pointed at them.**
@@ -199,6 +230,48 @@ All of this is live on `blog.haveninlipa.com`, uploaded or configured by the Own
 |---|---|---|
 | Before | 65–67 | 3.9 s |
 | After | 89 (3 of 4 runs; the first run after a purge was 69) | — |
+
+### `hil-seo` 1.1.12: post-image `alt` fill-in (artifact built 2026-12-01, pending Owner upload, stacked on 1.1.11)
+
+Cedric pre-approved 2026-12-01 (November SEO review): the theme's post images (17–21 per
+post) render with no `alt` attribute at all.
+
+- **New module, `includes/image-alt.php`:** for a singular, published post's rendered
+  front-end output, fills in any `<img>` tag's missing or empty `alt` in priority order:
+  (1) the attachment's own `_wp_attachment_image_alt`, read via the `wp-image-<ID>` class
+  WordPress's own image markup already carries; (2) the post title plus a numbered
+  descriptor (`"<Post Title> — photo 3"`); (3) a cleaned-up filename (path/extension/WP
+  size-suffix stripped, `-`/`_` → spaces, title-cased). **Never overwrites a non-empty
+  existing `alt`.** An image marked decorative (`role="presentation"` or
+  `aria-hidden="true"`) gets an explicit `alt=""` instead of a generated description
+  (WCAG: decorative images should carry an empty, not missing, alt).
+- **Mechanism:** same output-buffer pattern as `includes/social-links.php` (`template_redirect`,
+  HTML responses only) rather than editing the theme's source files, which aren't in this
+  repo. Scoped to `is_singular('post')` only — not pages/archives/the homepage, matching the
+  review's own "17–21 per post" framing; extending to other templates is a separate decision.
+- **Guard:** never fires on `wp-admin`, REST, AJAX, cron, or feed requests — so the block
+  editor (which re-renders blocks via REST) is unaffected.
+- Gated by its own filter, `hil_seo_fix_image_alt` (default **on**), independent of the
+  Yoast-cutover flags — same posture as `includes/social-links.php` and `includes/article-cta.php`.
+  No cutover flag, post meta, or setting changes on install.
+- **Cost:** a post with N missing-alt images that need the attachment-meta lookup costs up
+  to N extra `get_post_meta()` calls on an uncached request — cheap, and only before
+  LiteSpeed caches the page.
+- **Also investigated this session, no plugin change:** the wedding-guest post's
+  90-character title/H1. Confirmed `hil_seo_fit_title()` (1.1.6, `includes/seo-title.php`)
+  is working exactly as designed — it only drops the ` - Haven in Lipa Blog` suffix when
+  the *suffixed* title would exceed 60 characters, and returns an already-long bare title
+  unchanged. `SEO-DEC-031` already names this as "an editorial follow-up... not a plugin
+  change." Three ≤60-char title candidates are in the Deploy Note, with the exact WP admin
+  field to edit (the post's own "SEO title" meta-box field if set, else the WordPress Post
+  Title field — see the Deploy Note for which one actually renders).
+- **PHP could not be verified this session** — no `php` CLI was available, so `php -l` and
+  the new standalone test (`content/seo/runs/120126/tests/test-image-alt.php`, same
+  stub-WP-functions pattern as `test-article-cta.php`) could not be executed; hand-traced
+  against every assertion instead, same limitation as 1.1.11.
+- Source and rollback: `content/seo/runs/120126/hil-seo-v1.1.12.zip`. Roll back with the
+  1.1.11 zip in `runs/113026/` (itself still unuploaded — see below). Deploy note:
+  `content/seo/runs/120126/HIL_SEO_v1.1.12_Deploy_Note.md`.
 
 ### `hil-seo` 1.1.11: sitewide "Check availability" article CTA (artifact built 2026-11-30, pending Owner upload)
 Owner-approved 2026-11-30 (Cedric): add a clear, sitewide "Check availability" call to action to every blog article — after the intro and at the end — linking to direct booking.

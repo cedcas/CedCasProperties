@@ -11,7 +11,7 @@ import StickyBookingBar from "@/components/ui/StickyBookingBar";
 import { BookingQuoteProvider } from "@/components/ui/BookingQuoteContext";
 import Testimonials from "@/components/sections/Testimonials";
 import { buildPropertyJsonLd } from "@/lib/property-schema";
-import { socialMetadata, stripBrandSuffix } from "@/lib/seo-metadata";
+import { clampSeoTitle, socialMetadata, stripBrandSuffix } from "@/lib/seo-metadata";
 import { buildOccupancyNote, normalizePricingProse, sanitizeChargeProse } from "@/lib/occupancy";
 import { buildPropertyPageH1 } from "@/lib/property-name";
 import { getBestFor } from "@/lib/property-display";
@@ -115,9 +115,14 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   // Seeded seoTitle values already end in "| Haven in Lipa"; strip it so the
   // root template appends the brand exactly once (was doubled on every listing).
-  const title = stripBrandSuffix(
-    property.seoTitle ||
-      `${property.name} — ${property.type} Vacation Rental in ${property.location}`
+  // clampSeoTitle then caps the rendered <title> (this string + the root
+  // template's suffix) at ~60 chars so Google stops truncating it mid-word
+  // (2026-12-01 SEO review).
+  const title = clampSeoTitle(
+    stripBrandSuffix(
+      property.seoTitle ||
+        `${property.name} — ${property.type} Vacation Rental in ${property.location}`
+    )
   );
   // Share image: featured → first gallery photo → site default (socialMetadata).
   const shareImageUrl = property.featuredImage || safeJsonParse<string[]>(property.images, [])[0];

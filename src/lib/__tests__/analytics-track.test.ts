@@ -8,7 +8,7 @@ import {
   syncGaDisable,
   track,
 } from "@/lib/analytics";
-import { GA_DISABLE_KEY } from "@/lib/analytics-config";
+import { GA_DISABLE_KEY, GA_LINKER_DOMAINS } from "@/lib/analytics-config";
 
 /**
  * Browser-side wiring of the GA4 gate, against a minimal stubbed `window`
@@ -167,7 +167,11 @@ describe("ensureGtag()", () => {
     expect(calls[1]).toEqual([
       "config",
       "G-2SV2PXYB7T",
-      { traffic_type: "internal", page_location: "https://haveninlipa.com/pay/[token]" },
+      {
+        linker: { domains: GA_LINKER_DOMAINS },
+        traffic_type: "internal",
+        page_location: "https://haveninlipa.com/pay/[token]",
+      },
     ]);
     // Arguments objects, as gtag.js requires — not arrays.
     expect(Array.isArray(win.dataLayer![0])).toBe(false);

@@ -3,21 +3,27 @@ export const dynamic = "force-dynamic";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { socialMetadata } from "@/lib/seo-metadata";
+import { HOME_URL, socialMetadata } from "@/lib/seo-metadata";
 import { SOCIAL_LINKS } from "@/lib/social-links";
+
+const homeSocial = socialMetadata({
+  title: "Haven in Lipa — Short-Term Rentals in Lipa City, Batangas",
+  description: "Stay in Style, Live in Comfort. Short-term rentals in Lipa City, Batangas — book direct.",
+  path: "/",
+});
 
 export const metadata: Metadata = {
   title: "Haven in Lipa — Short-Term Rentals in Lipa City, Batangas",
   description:
     "Clean, comfortable, and thoughtfully managed short-term rentals in Lipa City, Batangas. Book direct and save 15–20% on platform fees. GCash, BPI & credit cards accepted.",
-  alternates: {
-    canonical: "/",
-  },
-  ...socialMetadata({
-    title: "Haven in Lipa — Short-Term Rentals in Lipa City, Batangas",
-    description: "Stay in Style, Live in Comfort. Short-term rentals in Lipa City, Batangas — book direct.",
-    path: "/",
-  }),
+  // No `alternates.canonical` here — Next's metadata resolver collapses the
+  // root path to a bare-origin canonical with no trailing slash no matter
+  // what string is given (see HOME_URL's comment in seo-metadata.ts). The
+  // canonical and og:url are rendered manually below via HOME_URL instead,
+  // so this intentionally does not inherit the root layout's "/" canonical.
+  alternates: {},
+  openGraph: { ...homeSocial.openGraph, url: undefined },
+  twitter: homeSocial.twitter,
 };
 
 import Navbar        from "@/components/layout/Navbar";
@@ -37,6 +43,10 @@ export default async function Home() {
 
   return (
     <>
+      {/* Manually rendered (React 19 hoists title/meta/link tags to <head>) —
+          see the `alternates: {}` comment on `metadata` above. */}
+      <link rel="canonical" href={HOME_URL} />
+      <meta property="og:url" content={HOME_URL} />
       <ScrollReveal />
       <Navbar />
       <main>
