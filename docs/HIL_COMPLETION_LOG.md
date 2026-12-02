@@ -4,6 +4,65 @@
 
 ---
 
+## 2026-12-01 — November SEO review batch: title clamp, home canonical, weddings copy, GA4 linker, hil-seo 1.1.12 (content/seo-nov-review-site-120126)
+
+Area: Website / SEO / Blog
+
+Status: Cedric (Owner) pre-approved this batch 2026-12-01. Built and tested on
+`content/seo-nov-review-site-120126` (from `origin/dev`); committed, **not pushed, no PR**
+(explicit task constraint).
+
+- **Property-page title length.** New `clampSeoTitle()` (`src/lib/seo-metadata.ts`) caps
+  the rendered `<title>` (the page's title string plus the root layout's
+  `" | Haven in Lipa"` template suffix) at 60 characters, cutting only at a trailing
+  segment/word boundary so the property name and "Lipa City" at the front are never
+  touched. Wired into `src/app/properties/[slug]/page.tsx`'s `generateMetadata`, upstream
+  of `socialMetadata()` so `og:title`/`twitter:title` stay consistent automatically. Fixes
+  the live-crawl overflow the November review found (Cozy 1BR 89 chars, Spacious 2BR 78,
+  Mickey Sleeps 7 77). Unit-tested in `src/lib/__tests__/seo-metadata.test.ts`.
+- **Home canonical trailing slash.** Traced the mismatch to Next.js's own metadata resolver
+  (`resolveAbsoluteUrlWithPathname` in `resolve-url.js`): any `alternates.canonical` or
+  `openGraph.url` value that resolves to the bare root path collapses to the origin with no
+  trailing slash, regardless of the input string, unless the project sets a global
+  `trailingSlash: true` (which would also rewrite every other route — out of scope). New
+  `HOME_URL` export (`src/lib/seo-metadata.ts`) and a manually-rendered
+  `<link rel="canonical">` / `<meta property="og:url">` in `src/app/page.tsx` (React 19's
+  tag-hoisting) bypass the resolver for the home route only; `metadata.alternates`/
+  `openGraph.url` are left unset there so Next doesn't also emit its own (collapsed)
+  version. Matches the sitemap's already-correct trailing-slash home entry (2026-11-12 fix).
+- **`/weddings-accommodation` copy refresh.** Naturally works "wedding destination in
+  Lipa" into the meta description, intro paragraph, eyebrow label, and the first
+  subheading (targets the same GSC query already named in `SEO-DEC-030`; description stays
+  140–160 chars). Adds 2 FAQ entries (travel distance for out-of-town guests; non-wedding
+  bookings welcome) to the existing `FAQPage` JSON-LD. No rates/Wi-Fi/Airbnb mentions, no
+  venue/catering claims — positioning rule unchanged. `src/lib/__tests__/
+  weddings-accommodation-page.test.ts` updated for the new description wording.
+- **GA4 cross-domain linker** ([DEC-041](HIL_DECISIONS.md)): `buildGtagConfig()`
+  (`src/lib/analytics-config.ts`) always sets `linker: { domains: ["haveninlipa.com",
+  "blog.haveninlipa.com"] }`. The blog's half (its theme-head gtag snippet) is outside this
+  repo — GA4 Admin's "Configure your domains" step, or a theme-head edit, is an Owner task.
+- **`hil-seo` 1.1.12 artifact** (`content/seo/runs/120126/`, stacked on the still-unuploaded
+  1.1.11): new `includes/image-alt.php` fills in missing/empty `<img alt>` on singular
+  published posts (attachment alt meta → post title + numbered descriptor → cleaned
+  filename; decorative images get an explicit `alt=""`; never overwrites a non-empty alt),
+  same output-buffer pattern as `includes/social-links.php`. Investigated the wedding-guest
+  post's 90-character title: confirmed the 1.1.6 `hil_seo_fit_title()` rule
+  (`SEO-DEC-031`) is working exactly as designed — it only drops the brand suffix, never
+  truncates an already-long bare title — so this is an editorial follow-up, not a plugin
+  defect; 3 title candidates (≤60 chars) are in the Deploy Note. **No `php` CLI available
+  in this sandbox** — `php -l` and the new `tests/test-image-alt.php` were hand-traced, not
+  executed; same limitation as the 1.1.11 artifact.
+- **Investigated, no code change:** 25 November GA4 sessions landing on the blog with
+  `(not set)` as the landing page (the blog's gtag injection point is the WordPress theme
+  head, outside this repo — needs a live DebugView/GA4 Explore check, not a code fix) and
+  31 sessions with `utm_source=launcher` and no `utm_medium` (confirmed by repo-wide grep:
+  not generated anywhere in this codebase — most likely an external link/embed; a GA4
+  Admin custom channel-group rule is the safe fallback). Full detail and exact steps in the
+  session's report.
+
+Lint/typecheck/`vitest run` clean. See [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md) for
+what's still open and [DEC-041](HIL_DECISIONS.md) for the linker decision.
+
 ## 2026-11-30 — Cozy 1BR: seed/prose rate correction to ₱1,500 (content/cozy-rate-1500-113026)
 
 Area: Website

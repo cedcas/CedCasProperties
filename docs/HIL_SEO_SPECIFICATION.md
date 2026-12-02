@@ -1,6 +1,15 @@
 # Haven in Lipa — SEO Specification
 
-> **Last updated:** 2026-11-30 (§9 — `hil-seo` v1.1.11 artifact built, Owner-approved
+> **Last updated:** 2026-12-01 (§5, §6, §9, §11, §14 — November SEO review batch: property-
+> title length clamp and home canonical/`og:url` trailing-slash fix (§5–6); `hil-seo`
+> v1.1.12 artifact built, image `alt` fill-in (§9, §11), stacked on the still-unuploaded
+> v1.1.11; wedding-guest post title investigated, confirmed as designed per `SEO-DEC-031`,
+> not a defect; GA4 cross-domain `linker` added ([DEC-041](HIL_DECISIONS.md)), `(not set)`
+> blog landing pages and `utm_source=launcher` sessions investigated, no code fix in this
+> repo, flagged for the Owner (§14); `/weddings-accommodation` copy refresh naturally
+> working in "wedding destination in Lipa" plus 2 new FAQ entries. Branch
+> `content/seo-nov-review-site-120126`, built on `origin/dev`, committed, not pushed, no
+> PR.) Prior: 2026-11-30 (§9 — `hil-seo` v1.1.11 artifact built, Owner-approved
 > same day (Cedric): new `includes/article-cta.php` module injects a sitewide "Check
 > availability" CTA after the intro and at the end of every published blog article,
 > linking to `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`;
@@ -206,6 +215,16 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   plugin's proven length-trim behavior (not a defect) — `SEO-DEC-019`–`SEO-DEC-025` region.
 - Three meta descriptions had an unsupported "1 hour from Manila" claim removed and
   replaced with approved non-numeric wording (`SEO-DEC-023`).
+- **2026-12-01 (November SEO review):** the rendered property-page `<title>` (seeded
+  `seoTitle` + the root layout's `" | Haven in Lipa"` suffix) could overflow 60 characters
+  — live-crawl-confirmed at 89/78/77 chars for Cozy 1BR/Spacious 2BR/Mickey Sleeps 7. A new
+  render-time `clampSeoTitle()` (`src/lib/seo-metadata.ts`) caps it, cutting only trailing
+  detail, never the property name/"Lipa City" at the front — no `Property.seoTitle` DB
+  write. See [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md).
+- **2026-12-01:** the wedding-guest blog post's title/H1 is 90 characters, uncaught by the
+  `hil-seo` 1.1.6 suffix-drop rule (`SEO-DEC-031`) because that rule only ever drops the
+  suffix — it was never designed to shorten an already-long bare title. Confirmed as
+  designed, not a defect; title candidates are in the `hil-seo` 1.1.12 Deploy Note (see §9).
 
 ---
 
@@ -220,6 +239,14 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   self-canonical + `noindex,follow`). Watch for this on any future nested route.
 - Blog canonicals now render from `hil-seo`'s canonical module once on; parity-verified
   exact match against Yoast for all 34 posts pre-cutover.
+- **2026-12-01 (November SEO review): home canonical/`og:url` now render with a trailing
+  slash**, matching the sitemap's home entry (§7, fixed 2026-11-12). Root cause was
+  Next.js's own metadata resolver, which collapses any root-path canonical to the bare
+  origin regardless of the input string unless the project sets a site-wide
+  `trailingSlash: true` (rejected as too broad — it would also rewrite every other route).
+  Fixed with a manually-rendered `<link rel="canonical">`/`<meta property="og:url">` on the
+  home page only (React 19 head-hoisting) — every other page's canonical is unaffected; see
+  [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md).
 
 ---
 
@@ -317,6 +344,13 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   altering it. Not schema/structured-data — recorded here alongside the other `hil-seo`
   module entries for one place to look up the plugin's current module list. Detail:
   [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md).
+- **2026-12-01, `hil-seo` v1.1.12 (artifact built, `content/seo/runs/120126/`, pending
+  Owner upload, stacked on the still-unuploaded 1.1.11; Cedric pre-approved same day):** a
+  new, independent front-end module (`includes/image-alt.php`, filter
+  `hil_seo_fix_image_alt`) fills in missing/empty `<img alt>` on a singular, published
+  post's rendered output — see §11. Not schema/structured-data, recorded here for the same
+  reason as the 1.1.11 entry above. Detail:
+  [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md).
 
 ### Durable decision (this migration)
 - Schema ownership boundaries above are **unchanged**. `content/seo/schema/` (new, empty
@@ -356,6 +390,13 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   draft/queued blog articles — **not yet placed** in any WordPress post as of migration.
   Placeholder removal and final image placement remain Owner actions per this project's
   standing rule (analysts draft, Owner adds images and publishes).
+- **2026-12-01 (November SEO review):** blog post images (17–21 per post) rendered with no
+  `alt` attribute at all — theme-side, not fixable by editing the theme's source (not in
+  this repo). `hil-seo` 1.1.12's `includes/image-alt.php` (§9) fills them in at render
+  time: attachment alt meta → post title + numbered descriptor → cleaned filename, never
+  overwriting a non-empty existing `alt`; decorative images (`role="presentation"`/
+  `aria-hidden="true"`) get an explicit `alt=""`. Artifact-only as of this entry, pending
+  Owner upload.
 
 ### Shipped 2026-11-12 (`feature/haven-chat-batch-111226`, October SEO review items #9–10)
 - The fallback alt pattern is now `"{basePropertyName} vacation rental in {city} — photo
@@ -412,6 +453,14 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
     text. Not yet on production; the property pages' DB text and any published blog post
     repeating an older figure (e.g. article #22's "Casa Marikit 10 to 15 minutes", article
     #11's "5-minute drive" to SM Lipa) need separate Owner-side fixes.
+  - *Follow-up refresh (2026-12-01, November SEO review):* GSC showed the page's average
+    position slipping (11.9 → 15.7) despite the above rework at ~230 impressions/position
+    ~10 for `wedding destination in lipa`. Copy naturally works the exact phrase "wedding
+    destination in Lipa" into the meta description, intro paragraph, eyebrow label, and the
+    first subheading, and adds 2 FAQ entries (out-of-town guest travel distance;
+    non-wedding bookings welcome) — same `FAQPage`-only schema, same positioning rule (not
+    a venue), still no rates/Wi-Fi/Airbnb. Still on `content/seo-nov-review-site-120126`,
+    not merged, not deployed.
 
 ---
 
@@ -501,10 +550,40 @@ after Sep 3 ≈ 15 by ≈ 14 users. `stay_match_click` fired only on 2026-08-27 
   confirmed on `dev.haveninlipa.com`** as of the last recorded status — not independently
   re-verified by this migration.
 - Blog-side `gtag` uses the same Measurement ID (`G-2SV2PXYB7T`) as the main site, via Site
-  Kit.
+  Kit. *(Corrected 2026-09-27, see Blog spec: it is a plain theme-head snippet, not Site
+  Kit — kept here as historical text, not re-asserted.)*
 - No mention of Clarity or GTM was found anywhere in HIL's existing documentation as of
   this migration — **flagged as an open question**, not a verified fact, unlike the task
   mandate's framing.
+
+### Cross-domain linker and two November attribution findings (2026-12-01, November SEO review)
+- **Cross-domain linker, [DEC-041](HIL_DECISIONS.md):** with no `linker` config on either
+  domain's `gtag('config', …)` call, a reader following a blog CTA link to `haveninlipa.com`
+  started a new GA4 client/session there, crediting any resulting booking to `(direct)`
+  instead of the blog. The main site's `buildGtagConfig()` now always carries
+  `linker: { domains: ["haveninlipa.com", "blog.haveninlipa.com"] }`. **The blog's half is
+  a WordPress theme-head edit (or the GA4 Admin "Configure your domains" cross-domain
+  setting, which needs no code at all) — an Owner/GA4-Admin task, not a `hil-seo` plugin
+  change** (grepped the plugin source: it does not inject the GA4 tag). Implementation:
+  [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md).
+- **31 November sessions, `launcher` / `(not set)` (Unassigned channel), landing on `/`:**
+  grepped the whole repo (`src`, `public` incl. `haven-embed.js`, `docs`, `scripts`,
+  `content/seo/`) for `utm_source=launcher` — **zero matches.** The string `"launcher"`
+  that *does* exist in this repo (`ChatWidget.tsx`'s `OpenSource` type, used only as an
+  internal `haven_ai_open` event parameter) is unrelated — it never becomes a URL query
+  param, and `public/haven-embed.js`'s iframe URL carries no query string at all. This
+  traffic is not generated anywhere in this codebase; most likely an external source (a
+  link-in-bio tool, an SMS/social-bio link, or a third-party embed/launcher widget
+  elsewhere). Flagged for the Owner to check; a GA4 Admin custom channel-group rule
+  (Session source exactly matches `launcher` → a named channel) is the safe, code-free
+  fallback if the external source can't be found or fixed — see the session report for the
+  exact steps.
+- **25 November organic-search sessions on the blog landing with `(not set)`:** the blog's
+  GA4 tag injection point is the WordPress theme head, outside this repo — there is no
+  plugin or app code to grep for a defect here. Needs a live GA4 DebugView/Explore session
+  this task couldn't perform; flagged for the Owner. See
+  [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md) → GA4
+  cross-domain attribution.
 
 ### Open questions
 - Is Clarity or GTM actually deployed anywhere on HIL? Not found in `About HIL/` or the

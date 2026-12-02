@@ -1,6 +1,12 @@
 # Haven in Lipa — Website Technical Specification
 
-> **Last updated:** 2026-11-30 (Discount Code System: optional minimum-nights gate,
+> **Last updated:** 2026-12-01 (November SEO review batch — property-page title length
+> clamp (`clampSeoTitle()`), home canonical/`og:url` trailing slash (`HOME_URL` + manually
+> rendered tags, working around a Next.js metadata-resolver quirk), and a GA4 cross-domain
+> `linker` config ([DEC-041](HIL_DECISIONS.md)) — see GA4 Analytics Events → Cross-domain
+> linker and Key Features → Property-page SEO batch below; branch
+> `content/seo-nov-review-site-120126`, built on `origin/dev`, committed, not pushed, no
+> PR). Prior: 2026-11-30 (Discount Code System: optional minimum-nights gate,
 > [DEC-038](HIL_DECISIONS.md), additional to DEC-035's per-night mixed-stay rule; branch
 > `feature/promo-min-nights-113026`, merging into `dev` after PRs #129/#130; new migration
 > `20261130190000_add_discount_code_min_nights` applied to the dev database on 2026-11-30
@@ -2026,6 +2032,25 @@ Browser wiring:
   stays tracked — but the token is a bearer credential, so `config` overrides
   `page_location` to `…/pay/[token]` (`redactPageLocation`).
 
+### Cross-domain linker ([DEC-041](HIL_DECISIONS.md), 2026-12-01)
+
+`buildGtagConfig()` ([src/lib/analytics-config.ts](../src/lib/analytics-config.ts)) always
+includes `linker: { domains: GA_LINKER_DOMAINS }` (`["haveninlipa.com",
+"blog.haveninlipa.com"]`) in the `gtag('config', …)` call — unconditional, not gated by
+`ctx.internal`/`ctx.debug`/`ctx.enabled` the way `traffic_type`/`debug_mode` are, since
+cross-domain measurement is a correctness property of the shared GA4 property
+(`G-2SV2PXYB7T`, same ID used by the blog's own theme-head `gtag('config', …)` snippet —
+see [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md)), not
+a per-page behavior. Without it, a reader who follows a blog CTA link (e.g.
+`includes/article-cta.php`'s fixed `utm_source=blog&utm_medium=cta&utm_campaign=article`,
+[DEC-040](HIL_DECISIONS.md)) starts a new GA4 client/session on this domain, so any booking
+they complete attributes to `(direct)` instead of the blog. **This repo only controls the
+main-site half.** The blog's `gtag('config', …)` call lives in the WordPress theme head,
+outside this repo, so its half of the linker (or the equivalent GA4 Admin → Data Streams →
+"Configure your domains" cross-domain setting, which needs no code on either side) is an
+Owner/GA4-Admin task — see the November 2026 SEO review report. Tested in
+[src/lib/__tests__/analytics-config.test.ts](../src/lib/__tests__/analytics-config.test.ts).
+
 ### Internal-traffic marker (owner/staff devices)
 
 Any `/admin/*` page other than `/admin/login` can only render for a signed-in user
@@ -3636,6 +3661,54 @@ means adding its slug to this one list.
 - Wording check: no "5 properties"/"five properties" instance was found anywhere in
   guest-facing site copy (`src/app/`, `src/components/`) — already consistently "5
   listings" before this session.
+
+### Property-page title length clamp (added 2026-12-01, November SEO review)
+
+Live-crawl 2026-12-01 found rendered property-page `<title>`s overflowing the SERP
+truncation budget (Cozy 1BR 89 chars, Spacious 2BR 78, Mickey Sleeps 7 77 — all well past
+60). `clampSeoTitle()` ([src/lib/seo-metadata.ts](../src/lib/seo-metadata.ts)) caps the
+rendered title (the page's own title string plus the root layout's `" | Haven in Lipa"`
+template suffix) at `SEO_TITLE_TARGET` (60) characters, cutting only at a trailing segment
+separator (`—`, `|`, `, `) or, failing that, a word boundary — never mid-word, and never
+touching the front of the string, where seeded titles already lead with the property name
+and "Lipa City". Wired into `src/app/properties/[slug]/page.tsx`'s `generateMetadata`,
+composed with the existing `stripBrandSuffix()` call and upstream of `socialMetadata()`, so
+`og:title`/`twitter:title` stay identical to the clamped `<title>` without a separate code
+path. Does not read or write `Property.seoTitle` in the database — purely a render-time
+transform, same posture as `normalizePricingProse()`. Unit-tested in
+[src/lib/__tests__/seo-metadata.test.ts](../src/lib/__tests__/seo-metadata.test.ts).
+
+### Home canonical / `og:url` trailing slash (added 2026-12-01, November SEO review)
+
+The 2026-11-12 fix above corrected the **sitemap's** home entry to a trailing slash, but
+the **rendered** home-page canonical and `og:url` still had none, live-crawl-confirmed
+2026-12-01. Root cause, traced into the installed Next 16.1.6's own metadata resolver
+(`resolveAbsoluteUrlWithPathname` in
+`node_modules/next/dist/lib/metadata/resolvers/resolve-url.js`): when a resolved URL's
+`pathname` is exactly `/` with no query string, the resolver returns `result.origin` —
+the bare origin, no trailing slash — **regardless of what string was given** (a literal
+`"https://haveninlipa.com/"` collapses exactly the same as the relative `"/"`). The
+trailing-slash-preserving branch further down only fires when the project sets
+`trailingSlash: true` in `next.config.ts`, which is a site-wide route-generation setting
+(would also change every other route's canonical/redirect behavior) — too broad a change
+for a home-only fix.
+
+Fix: a new `HOME_URL` export (`src/lib/seo-metadata.ts`, resolved from
+`NEXTAUTH_URL`/the production fallback with exactly one trailing slash) is rendered
+**manually** in `src/app/page.tsx`'s JSX as `<link rel="canonical" href={HOME_URL} />` and
+`<meta property="og:url" content={HOME_URL} />` — React 19 hoists `title`/`meta`/`link`
+tags rendered anywhere in the component tree into `<head>`, so this needs no custom
+`<head>` wrapper. The home page's `metadata` export correspondingly sets
+`alternates: {}` (rather than inheriting the root layout's `alternates.canonical: "/"`,
+which would re-introduce the same collapsed, slash-less value) and
+`openGraph: { ...socialMetadata(...).openGraph, url: undefined }` (so Next's own
+`og:url` resolution is skipped rather than emitting a second, conflicting tag). No other
+page is affected — every other page's canonical resolves to a non-root path, where this
+collapsing behavior doesn't trigger, so their existing `alternates.canonical` strings are
+untouched. Unit-tested in
+[src/lib/__tests__/seo-metadata.test.ts](../src/lib/__tests__/seo-metadata.test.ts) (`HOME_URL`
+format only — the React-hoisting behavior itself is framework-guaranteed, not
+independently tested here).
 
 ---
 
