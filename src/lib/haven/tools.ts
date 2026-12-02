@@ -12,6 +12,7 @@ import { resolveDates, buildStayLabel } from "./dates";
 import { resolvePropertyMatch, type PropertyCandidate } from "./property-resolver";
 import { shortPropertyLabels } from "./post-process";
 import { getWelcomeBook, isWelcomeBookSlug } from "./welcome-book";
+import { sanitizeListingCopy, sanitizeListingCopyDeep } from "@/lib/kitchen-checkin-sanitizer";
 import type { ToolDefinition } from "./provider";
 
 /**
@@ -229,17 +230,21 @@ const getPropertyDetailsTool: HavenToolSpec<z.infer<typeof getPropertyDetailsSch
       // list_properties and system-prompt.ts.
       shortName: await shortNameFor(p.slug, p.name),
       description: p.description,
-      amenities: safeJsonParse<string[]>(p.amenities, []),
-      amenityDetails: safeJsonParse(p.amenityDetails, []),
-      propertyRules: sanitizeChargeProse(p.propertyRules, occupancy),
-      housePolicies: safeJsonParse(p.housePolicies, null),
+      // Sanitized against stale "Stove (gas)" / B34-only 3pm-check-in copy before parsing —
+      // see kitchen-checkin-sanitizer.ts (DEC-042). sanitizeChargeProse still runs on
+      // propertyRules afterward for its own, unrelated vague-charge rewrite.
+      amenities: safeJsonParse<string[]>(sanitizeListingCopy(p.amenities ?? "[]", p.slug), []),
+      amenityDetails: safeJsonParse(sanitizeListingCopy(p.amenityDetails ?? "[]", p.slug), []),
+      propertyRules: sanitizeChargeProse(sanitizeListingCopy(p.propertyRules ?? "", p.slug), occupancy),
+      housePolicies: safeJsonParse(sanitizeListingCopy(p.housePolicies ?? "null", p.slug), null),
       pricingNotes: safeJsonParse(p.pricingNotes, null),
-      propertyFaqs: safeJsonParse(p.propertyFaqs, []),
+      propertyFaqs: safeJsonParse(sanitizeListingCopy(p.propertyFaqs ?? "[]", p.slug), []),
       neighborhoodPlaces: safeJsonParse(p.neighborhoodPlaces, []),
       // restaurants/thingsToDo are global (every listing, owner update 2026-10-15);
       // houseRules/howTos/checkOutSteps stay `null` outside the two B34 listings
-      // (cozy-1-bedroom, spacious-2-bedroom) — see welcome-book.ts.
-      welcomeBook: getWelcomeBook(p.slug),
+      // (cozy-1-bedroom, spacious-2-bedroom) — see welcome-book.ts. Sanitized as a backstop
+      // even though the source copy is already correct (DEC-042).
+      welcomeBook: sanitizeListingCopyDeep(getWelcomeBook(p.slug), p.slug),
       // Structured, numeric fee fields — so a guest question about a specific fee (early
       // check-in/late checkout, extra guest) can be answered with a real traceable number
       // instead of the model guessing one. Mirrors the same published figures used in
@@ -760,8 +765,11 @@ const findAmenityTool: HavenToolSpec<z.infer<typeof findAmenitySchema>> = {
     const needle = term.trim().toLowerCase();
     const matches: { slug: string; name: string }[] = [];
     for (const p of properties) {
-      const amenities = safeJsonParse<string[]>(p.amenities, []);
-      const amenityDetails = safeJsonParse<unknown[]>(p.amenityDetails, []);
+      // Sanitized BEFORE the search so a stale "Stove (gas)" DB row never makes "gas" a
+      // match, and "induction" matches even when the DB row hasn't been hand-corrected yet
+      // (see kitchen-checkin-sanitizer.ts, DEC-042).
+      const amenities = safeJsonParse<string[]>(sanitizeListingCopy(p.amenities ?? "[]", p.slug), []);
+      const amenityDetails = safeJsonParse<unknown[]>(sanitizeListingCopy(p.amenityDetails ?? "[]", p.slug), []);
       const haystack = [...amenities, ...amenityDetails.map((d) => JSON.stringify(d))].join(" | ").toLowerCase();
       if (haystack.includes(needle)) matches.push({ slug: p.slug, name: p.name });
     }

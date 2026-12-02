@@ -4,6 +4,54 @@
 
 ---
 
+## 2026-12-02 — Haven: induction cooktop only, checkout 12 noon (content/haven-induction-checkout-120226)
+
+Area: Website / Haven (AI chat)
+
+Status: Built and tested on `content/haven-induction-checkout-120226` (from
+`origin/dev`); committed and pushed, PR opened into `dev`. **Not merged to `dev`/`main`,
+not deployed. Production `Property.amenityDetails`/`propertyFaqs` rows not touched** — no
+DB write, no migration.
+
+### Outcome
+Cedric (Owner) flagged a Haven chat on 2026-12-02 (America/Chicago): Haven told a guest
+there is a gas stove and that checkout is 11 AM — both wrong (settled facts: induction
+cooktop only at every listing, never gas; checkout 12 noon at both houses; check-in 2 PM
+B34 / 3 PM B38 — see [DEC-042](HIL_DECISIONS.md)). Root cause: the B34 seed/live
+`amenityDetails` said `"Stove (gas) with ventilation hood"` / `"Stove (gas) with
+ventilation"`, and Mickey's said a bare `"Stove with ventilation"` — Haven's own tool
+results (and the public property pages) were themselves wrong. The 11 AM checkout time was
+not in the repo anywhere — a hallucination and/or a misreading of the Welcome Book's "tell
+the caretaker about an hour before leaving" courtesy note.
+
+- **Seed content fixed**: `prisma/property-content/b34-content.ts` and `mickey-content.ts`
+  no longer say "Stove (gas)" or a bare kitchen "Stove" anywhere (amenity items, cook FAQs,
+  a `bestForSegments` line, and an `imageAlts` string) — locked in by
+  `src/lib/__tests__/no-gas-stove-content.test.ts`.
+- **New sanitizer** (`src/lib/kitchen-checkin-sanitizer.ts`): pure, render/tool-result-time
+  rewriter that turns a stale "Stove (gas)"/bare "Stove" into "Induction cooktop", and (B34
+  slugs only) a stale "3pm check-in" mention into "2pm" — so a deploy fixes the live
+  property pages and Haven's tool results even before the production DB row is
+  hand-corrected. Wired into `get_property_details`/`find_amenity`
+  (`src/lib/haven/tools.ts`), the static chat-tree house-rules node
+  (`src/lib/chat/get-chat-tree.ts`), and the public property page
+  (`src/app/properties/[slug]/page.tsx`).
+- **Owner facts prompt** (`buildOwnerFactsPrompt()`, `src/lib/haven/owner-facts.ts`): new
+  English + Tagalog instructions stating induction-only/no-gas and the 12-noon/2-PM/3-PM
+  facts directly, telling Haven to ignore contradicting tool-result wording.
+- **Post-generation guard**: `fixGasStoveClaims`, `fixCheckoutElevenAmClaims`,
+  `fixB34CheckIn3pmClaims` (`owner-facts.ts`, wired into `chat-service.ts`'s pipeline)
+  rewrite a hallucinated gas-stove claim, an 11 AM/alas-onse checkout claim, or a
+  B34-attributed 3 PM check-in claim to the correct fact in the reply's own language —
+  leaving a correct Mickey 3 PM check-in statement untouched.
+- Production DB `amenityDetails`/`propertyFaqs` still need a manual admin edit to match the
+  corrected seed — out of scope for this PR (no DB write).
+
+### References
+See [DEC-042](HIL_DECISIONS.md) for the full decision record.
+
+---
+
 ## 2026-12-01 — November SEO review batch: title clamp, home canonical, weddings copy, GA4 linker, hil-seo 1.1.12 (content/seo-nov-review-site-120126)
 
 Area: Website / SEO / Blog

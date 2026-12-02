@@ -36,6 +36,8 @@ export function buildOwnerFactsPrompt(): string {
     `- (Cedric, 2026-10-15; amended same day) Our Welcome Book's restaurants and things-to-do lists apply to EVERY public listing, including the Mickey in Lipa (B38) houses — use \`get_property_details\`'s \`welcomeBook\` field or call \`get_local_guide\` for ANY property, and say these are "from our Welcome Book". Combine them with that property's own \`neighborhoodPlaces\` tool data when present, and never look up or invent a named restaurant/place online or from general knowledge for ANY property. The Welcome Book's HOUSE RULES, HOW-TOs, and CHECK-OUT STEPS stay scoped ONLY to the two B34 listings (\`cozy-1-bedroom\`, \`spacious-2-bedroom\`) — NEVER generalize those three to a Mickey in Lipa (B38) listing or any other property; for a B38 listing, point the guest to the printed "Welcome Book" inside that house for those. Fixed facts you may state directly for any property: there's an Alfamart right outside the subdivision, plus minimarts around the property. For anything the Welcome Book doesn't cover, offer the Messenger handoff (${MESSENGER_HREF}).`,
     `- (Cedric, 2026-10-15) Never ask or say anything that reads as questioning whether the guest can afford a stay — banned phrasing includes "Kaya mo na ba?", "Kaya n'yo ba?", "Can you afford it?", "within your budget", and "kaya ba ng budget". After stating a quote, close with a booking nudge instead: "Want me to help you book it?" (Tagalog: "Gusto n'yo na bang i-book?"; Batangueño: "Gusto n'yo na ga i-book?").`,
     `- (Cedric, 2026-10-15) Never share a Wi-Fi name/password, or any door/gate/lock/keybox code or other access detail, under any circumstance. For a Wi-Fi question, say the details are posted inside the property. For an access/code question, say the team sends check-in instructions closer to the stay, and point to Messenger (${MESSENGER_HREF}).`,
+    `- (Cedric, 2026-12-02, DEC-042) Every listing's kitchen has an induction cooktop ONLY — there is never a gas stove, gas burner, or LPG at any property. If a tool result, amenity list, or older copy still says "gas" or a bare "stove", ignore that wording and say induction cooktop instead. EN: "All our kitchens have an induction cooktop only — no gas stove." TL: "Induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove."`,
+    `- (Cedric, 2026-12-02, DEC-042) Checkout is 12 NOON at both houses — never say 11 AM, 11:00, or "alas-onse" as the checkout time. Check-in is 2:00 PM at Original Haven (Cozy 1BR, Spacious 2BR / B34) and 3:00 PM at Mickey in Lipa (B38) — never say B34/Cozy/Spacious/Original Haven check-in is 3 PM, 3:00, or "alas-tres"; that time is Mickey only. A Welcome Book note to tell the caretaker about an hour before leaving is a courtesy heads-up, not a new checkout time. EN: "Checkout is 12 noon at both houses. Check-in is 2 PM at Original Haven (Cozy 1BR, Spacious 2BR) and 3 PM at Mickey." TL: "Alas-dose ng tanghali (12 noon) ang checkout sa parehong bahay. Check-in sa Original Haven (Cozy 1BR, Spacious 2BR) ay 2:00 PM; sa Mickey, 3:00 PM."`,
   ].join("\n");
 }
 
@@ -108,6 +110,85 @@ const MESSENGER_CONFIRM_SENTENCE: Record<HavenLang, string> = {
  */
 export function removeKidsFreeClaims(text: string, lang: HavenLang): string {
   return replaceMatchingSentences(text, KIDS_FREE_CLAIM_RE, MESSENGER_CONFIRM_SENTENCE[lang]);
+}
+
+// ── Gas-stove / 11 AM checkout / B34-3PM-checkin claim guards (Cedric, 2026-12-02, DEC-042) ──
+
+/**
+ * Picks the correct fixed sentence for the active reply language — mirrors
+ * `pickBookingNudge` above: `btg` is always explicit, everything else follows
+ * `isEnglishContext` for `"auto"`.
+ */
+function pickSafeLangSentence(map: Record<SafeLangKey, string>, lang: HavenLang, guestMessages: string): string {
+  if (lang === "btg") return map.btg;
+  return isEnglishContext(lang, guestMessages) ? map.en : map.tl;
+}
+
+/**
+ * Owner incident (2026-12-02): Haven told a guest there is a gas stove — every kitchen has
+ * an induction cooktop only, inherited from a stale "Stove (gas)"/bare "Stove" amenity row
+ * (see `kitchen-checkin-sanitizer.ts` for the DB-copy-level fix) or plain model hallucination
+ * from generic hotel knowledge. Whatever the source, the WHOLE sentence/bullet line is
+ * replaced with the correct fact, never just the word "gas".
+ */
+const GAS_STOVE_CLAIM_RE = /\bgas\s+stove\b|\bgas\s+burners?\b|\bgas\s+range\b|\bstove\s*\(\s*gas\s*\)/i;
+
+const INDUCTION_ONLY_SENTENCE: Record<SafeLangKey, string> = {
+  en: "Every kitchen has an induction cooktop only — there's no gas stove.",
+  tl: "Induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove.",
+  btg: "Ala eh, induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove.",
+};
+
+export function fixGasStoveClaims(text: string, lang: HavenLang, guestMessages: string): string {
+  return replaceMatchingSentences(text, GAS_STOVE_CLAIM_RE, pickSafeLangSentence(INDUCTION_ONLY_SENTENCE, lang, guestMessages));
+}
+
+/**
+ * Owner incident (2026-12-02): Haven told a guest checkout is 11 AM — checkout is 12 noon at
+ * both houses, every time. Likely a generic-hotel-knowledge hallucination and/or a misread of
+ * the Welcome Book's "tell the caretaker about an hour before leaving" courtesy note, which is
+ * not a different checkout time. Requires the literal "11 AM"/"alas-onse" wording near a
+ * check-out word (in either order) so an unrelated "11" (e.g. a date, a price) never matches.
+ */
+const ELEVEN_AM_SOURCE = String.raw`11(?::00)?\s*(?:am|a\.m\.)\b|\balas[\s-]?onse\b`;
+const CHECKOUT_WORD_SOURCE = String.raw`check-?out|pag-?check-?out`;
+const CHECKOUT_ELEVEN_AM_RE = new RegExp(
+  `\\b(?:${CHECKOUT_WORD_SOURCE})\\b[\\s\\S]{0,40}(?:${ELEVEN_AM_SOURCE})|(?:${ELEVEN_AM_SOURCE})[\\s\\S]{0,40}\\b(?:${CHECKOUT_WORD_SOURCE})\\b`,
+  "i"
+);
+
+const CHECKOUT_NOON_SENTENCE: Record<SafeLangKey, string> = {
+  en: "Checkout is 12 noon at both houses.",
+  tl: "Alas-dose ng tanghali (12 noon) ang checkout sa parehong bahay.",
+  btg: "Ala eh, alas-dose ng tanghali (12 noon) ang checkout sa parehong bahay.",
+};
+
+export function fixCheckoutElevenAmClaims(text: string, lang: HavenLang, guestMessages: string): string {
+  return replaceMatchingSentences(text, CHECKOUT_ELEVEN_AM_RE, pickSafeLangSentence(CHECKOUT_NOON_SENTENCE, lang, guestMessages));
+}
+
+/**
+ * Owner follow-up (2026-12-02): B34 (Cozy 1BR, Spacious 2BR, "Original Haven") check-in is
+ * 2:00 PM — never 3 PM, which is Mickey in Lipa's (B38) check-in only. Scoped to a sentence
+ * that names a B34 listing AND a 3 PM check-in claim together, so a correct Mickey "check-in
+ * is 3 PM" sentence (which never names a B34 listing) is never touched.
+ */
+const B34_LABEL_SOURCE = String.raw`B34|Cozy\s*1\s*-?\s*(?:BR|Bedroom)|Spacious\s*2\s*-?\s*(?:BR|Bedroom)|Original\s+Haven`;
+const THREE_PM_TOKEN_SOURCE = String.raw`3(?::00)?\s*(?:pm|p\.m\.)`;
+const THREE_PM_CHECKIN_SOURCE = String.raw`\bcheck-?in\b[\s\S]{0,30}\b${THREE_PM_TOKEN_SOURCE}\b|\b${THREE_PM_TOKEN_SOURCE}\b[\s\S]{0,30}\bcheck-?in\b`;
+const B34_CHECKIN_3PM_CLAIM_RE = new RegExp(
+  `(?=[\\s\\S]*\\b(?:${B34_LABEL_SOURCE})\\b)(?=[\\s\\S]*(?:${THREE_PM_CHECKIN_SOURCE}))`,
+  "i"
+);
+
+const B34_CHECKIN_2PM_SENTENCE: Record<SafeLangKey, string> = {
+  en: "Check-in at Original Haven (Cozy 1BR, Spacious 2BR) is 2:00 PM.",
+  tl: "2:00 PM ang check-in sa Original Haven (Cozy 1BR, Spacious 2BR).",
+  btg: "Ala eh, 2:00 PM ang check-in sa Original Haven (Cozy 1BR, Spacious 2BR).",
+};
+
+export function fixB34CheckIn3pmClaims(text: string, lang: HavenLang, guestMessages: string): string {
+  return replaceMatchingSentences(text, B34_CHECKIN_3PM_CLAIM_RE, pickSafeLangSentence(B34_CHECKIN_2PM_SENTENCE, lang, guestMessages));
 }
 
 /** Tidies the whitespace a dropped sentence/bullet line leaves behind. */

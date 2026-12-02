@@ -137,7 +137,7 @@ const SHARED_FAQS_TAIL: PropertyFaq[] = [
   {
     question: "Can we cook in the house?",
     answer:
-      "Yes. Full kitchen with stove, fridge, and cookware, plus a large dining area. Bring groceries from SM Lipa, about 20 minutes away by car.",
+      "Yes. Full kitchen with an induction cooktop, fridge, and cookware, plus a large dining area. Bring groceries from SM Lipa, about 20 minutes away by car.",
   },
   {
     question: "What is the extra-guest fee?",
@@ -201,7 +201,7 @@ export const SLEEPS_7: PropertySeoContent = {
       section: "Kitchen (full)",
       body: "Cook a full Filipino breakfast without buying a single piece of equipment — bring the groceries, that's it.",
       items: [
-        "Stove with ventilation, refrigerator with freezer",
+        "Induction cooktop with ventilation, refrigerator with freezer",
         "Microwave, electric kettle, rice cooker, coffee setup",
         "Pots, pans, cooking utensils, knives, chopping board",
         "Plates, glasses, mugs, cutlery for the group",
@@ -321,7 +321,7 @@ export const SLEEPS_11: PropertySeoContent = {
       section: "Kitchen (full)",
       body: "A full kitchen and a large dining area — cook real family meals instead of eating out every night.",
       items: [
-        "Stove with ventilation, refrigerator with freezer",
+        "Induction cooktop with ventilation, refrigerator with freezer",
         "Microwave, electric kettle, rice cooker, coffee setup",
         "Pots, pans, cooking utensils, knives, chopping board",
         "Plates, glasses, mugs, cutlery for the group",
@@ -442,7 +442,7 @@ export const SLEEPS_15: PropertySeoContent = {
       section: "Kitchen (full)",
       body: "A full kitchen and a large dining area built for cooking and eating as a big group.",
       items: [
-        "Stove with ventilation, refrigerator with freezer",
+        "Induction cooktop with ventilation, refrigerator with freezer",
         "Microwave, electric kettle, rice cooker, coffee setup",
         "Pots, pans, cooking utensils, knives, chopping board",
         "Plates, glasses, mugs, cutlery for the group",
