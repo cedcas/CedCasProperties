@@ -1,6 +1,15 @@
 # Haven in Lipa — Website Technical Specification
 
-> **Last updated:** 2026-12-01 (November SEO review batch — property-page title length
+> **Last updated:** 2026-12-02 (Haven: induction cooktop only, checkout 12 noon,
+> [DEC-042](HIL_DECISIONS.md) — Haven told a guest there's a gas stove and that checkout is
+> 11 AM, both wrong; seed content (`prisma/property-content/{b34,mickey}-content.ts`) no
+> longer says "Stove (gas)"/bare "Stove"; new `src/lib/kitchen-checkin-sanitizer.ts` rewrites
+> stale DB copy at tool-result/render time (`tools.ts`, the public property page,
+> `get-chat-tree.ts`); `owner-facts.ts` states induction-only/12-noon/2-PM-vs-3-PM in English
+> and Tagalog; a new post-process guard (`fixGasStoveClaims`/`fixCheckoutElevenAmClaims`/
+> `fixB34CheckIn3pmClaims`) corrects a hallucinated claim — see Haven AI Chat below; branch
+> `content/haven-induction-checkout-120226`, built on `origin/dev`, PR opened into `dev`, not
+> merged). Prior: 2026-12-01 (November SEO review batch — property-page title length
 > clamp (`clampSeoTitle()`), home canonical/`og:url` trailing slash (`HOME_URL` + manually
 > rendered tags, working around a Next.js metadata-resolver quirk), and a GA4 cross-domain
 > `linker` config ([DEC-041](HIL_DECISIONS.md)) — see GA4 Analytics Events → Cross-domain
@@ -2623,7 +2632,16 @@ buttons and "Talk to a Human" link are unaffected either way.
   guestMessages)` in English/Tagalog/Batangueño (`auto` picks English vs. Tagalog the same
   way `isEnglishContext()` does; there's no reliable way to detect Batangueño from the
   guest's own text, so `auto` never produces the `btg` script, only an explicit toggle
-  does).
+  does). A dated addition *(added 2026-12-02, DEC-042)* states, in English and Tagalog,
+  that every listing's kitchen has an induction cooktop only (never gas) and that checkout
+  is 12 noon at both houses with check-in 2 PM at B34/Original Haven vs. 3 PM at B38/Mickey
+  — telling Haven to ignore a stale "gas"/"stove" tool result. Independent enforcement:
+  `fixGasStoveClaims()`, `fixCheckoutElevenAmClaims()`, and `fixB34CheckIn3pmClaims()`
+  rewrite a hallucinated gas-stove claim, an 11 AM/alas-onse checkout claim, or a
+  B34-attributed 3 PM check-in claim to the correct fact (never touching a correct Mickey 3
+  PM check-in), wired into `chat-service.ts`'s post-process pipeline right after
+  `removeKidsFreeClaims()`. See also the new `src/lib/kitchen-checkin-sanitizer.ts` module
+  under `tools.ts` below, which fixes the same stale DB copy at the tool-result layer.
 - `tools.ts` — zod-validated, read-only tools, each calling an **existing** service, never
   computing a price or availability decision itself: `list_properties`
   (`getPublicListings`, never `airbnbIcsUrl`), `get_property_details`
@@ -2688,7 +2706,17 @@ buttons and "Talk to a Human" link are unaffected either way.
   slug, and even returning the global lists with no slug given yet), with
   `houseRules`/`howTos`/`checkOutSteps` populated only for a resolved B34 slug and a
   message pointing to the printed Welcome Book in each house for the house-specific
-  content on any other property.
+  content on any other property. *(added 2026-12-02, DEC-042)* `get_property_details` and
+  `find_amenity` now run every amenity/FAQ/house-rule/housePolicies/welcomeBook string
+  through the new `src/lib/kitchen-checkin-sanitizer.ts` (`sanitizeListingCopy`/
+  `sanitizeListingCopyDeep`) before returning it — a pure rewrite of a stale "Stove
+  (gas)"/bare "Stove" DB value to "Induction cooktop", and (B34 slugs only) a stale
+  "3pm check-in" mention to "2pm" — so the tool can never hand the model a gas-stove claim
+  or the wrong check-in time even before the production DB row is hand-corrected. The same
+  helper runs in `src/app/properties/[slug]/page.tsx` (amenityDetails, propertyFaqs,
+  bestForSegments, imageAlts, housePolicies, propertyRules) and
+  `src/lib/chat/get-chat-tree.ts`'s static house-rules node, so the public pages and the
+  rule-based chat tree get the same fix.
 - `property-resolver.ts` *(added 2026-10-14, live bug-fix pass)* — pure, DB-free fuzzy
   property-name resolution: `resolvePropertyMatch(query, listings)` fixes a live bug where
   an informal/partial property name (e.g. "the Mickey Full Family House") got "isn't

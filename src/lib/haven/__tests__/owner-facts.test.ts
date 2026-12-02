@@ -13,6 +13,9 @@ import {
   isLargeGroupMessage,
   isLargeGroupToolCall,
   buildLargeGroupHandoffReply,
+  fixGasStoveClaims,
+  fixCheckoutElevenAmClaims,
+  fixB34CheckIn3pmClaims,
 } from "../owner-facts";
 import { MESSENGER_HREF, type ToolExchange } from "../post-process";
 
@@ -57,6 +60,23 @@ describe("buildOwnerFactsPrompt", () => {
 
   it("is sourced and dated to the Owner", () => {
     expect(prompt).toMatch(/Cedric, 2026-10-14/);
+  });
+
+  it("states induction-only / no gas stove, and 12 noon checkout, in English and Tagalog (DEC-042)", () => {
+    expect(prompt).toMatch(/Cedric, 2026-12-02, DEC-042/);
+    expect(prompt).toMatch(/induction cooktop only/i);
+    expect(prompt).toMatch(/no gas stove/i);
+    expect(prompt).toMatch(/Induction cooktop lang/i);
+    expect(prompt).toMatch(/walang gas stove/i);
+    expect(prompt).toMatch(/Checkout is 12 NOON at both houses/);
+    expect(prompt).toMatch(/Alas-dose ng tanghali \(12 noon\)/);
+    expect(prompt).toMatch(/never say 11 AM/i);
+  });
+
+  it("states B34 check-in is 2 PM and B38/Mickey is 3 PM, and never swaps them (DEC-042)", () => {
+    expect(prompt).toMatch(/Check-in is 2:00 PM at Original Haven/);
+    expect(prompt).toMatch(/3:00 PM at Mickey in Lipa/);
+    expect(prompt).toMatch(/never say B34\/Cozy\/Spacious\/Original Haven check-in is 3 PM/i);
   });
 
   it("points local-places/how-things-work questions to the Welcome Book, with Alfamart + minimarts as fixed facts (Cedric, 2026-10-15)", () => {
@@ -404,5 +424,85 @@ describe("buildLargeGroupHandoffReply", () => {
 
   it("auto-detects Tagalog from the guest's own message", () => {
     expect(buildLargeGroupHandoffReply("auto", "Kami ay 24 na tao po, pwede ba kami?")).toContain("Ang saya, ang dami ninyo!");
+  });
+});
+
+describe("fixGasStoveClaims", () => {
+  it("replaces an English 'gas stove' claim with the induction-only fact", () => {
+    const result = fixGasStoveClaims("Yes, we have a gas stove in the kitchen.", "en", "Do you have a stove?");
+    expect(result).not.toMatch(/we have a gas stove/i);
+    expect(result).toBe("Every kitchen has an induction cooktop only — there's no gas stove.");
+  });
+
+  it("replaces a Tagalog 'gas stove' claim with the Tagalog induction-only fact", () => {
+    const result = fixGasStoveClaims("Oo po, gas stove po ang gamit sa kitchen.", "tl", "May gas stove po ba?");
+    expect(result).not.toMatch(/gas stove po ang gamit/i);
+    expect(result).toBe("Induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove.");
+  });
+
+  it("returns the fixed Batangueño sentence for lang 'btg'", () => {
+    const result = fixGasStoveClaims("May gas stove po kami.", "btg", "May gas stove po ba?");
+    expect(result).toContain("Ala eh, induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove.");
+  });
+
+  it("leaves a reply with no gas-stove claim untouched", () => {
+    const input = "The kitchen has an induction cooktop, fridge, and full cookware.";
+    expect(fixGasStoveClaims(input, "en", "")).toBe(input);
+  });
+});
+
+describe("fixCheckoutElevenAmClaims", () => {
+  it("replaces an English '11 AM checkout' claim with the 12 noon fact", () => {
+    const result = fixCheckoutElevenAmClaims("Checkout is 11 AM for all our properties.", "en", "What time is checkout?");
+    expect(result).not.toMatch(/11\s*(?:am|:00 am)/i);
+    expect(result).toContain("Checkout is 12 noon at both houses.");
+  });
+
+  it("replaces a Tagalog 'alas-onse ang checkout' claim with the 12 noon fact", () => {
+    const result = fixCheckoutElevenAmClaims("Alas-onse ang check-out namin.", "tl", "Anong oras ang check-out?");
+    expect(result).not.toMatch(/alas-onse/i);
+    expect(result).toContain("Alas-dose ng tanghali (12 noon) ang checkout sa parehong bahay.");
+  });
+
+  it("leaves a clean 12 noon reply untouched", () => {
+    const input = "Checkout is 12 noon at both houses.";
+    expect(fixCheckoutElevenAmClaims(input, "en", "")).toBe(input);
+  });
+
+  it("does not misfire on an unrelated '11' near checkout (e.g. a date or price)", () => {
+    const input = "Checkout fee for extra guests is ₱300; dates like Nov 11 are open.";
+    expect(fixCheckoutElevenAmClaims(input, "en", "")).toBe(input);
+  });
+});
+
+describe("fixB34CheckIn3pmClaims", () => {
+  it("replaces a B34/Cozy/Spacious check-in-is-3pm claim with the 2 PM fact", () => {
+    const result = fixB34CheckIn3pmClaims(
+      "Check-in at the Cozy 1BR is 3pm.",
+      "en",
+      "What time is check-in at the Cozy 1BR?"
+    );
+    expect(result).not.toMatch(/3\s*(?:pm|:00\s*pm)/i);
+    expect(result).toContain("Check-in at Original Haven (Cozy 1BR, Spacious 2BR) is 2:00 PM.");
+  });
+
+  it("replaces an 'Original Haven' check-in-is-3pm claim in Tagalog", () => {
+    const result = fixB34CheckIn3pmClaims(
+      "Ang check-in po sa Original Haven ay 3:00 PM.",
+      "tl",
+      "Anong oras ang check-in sa Original Haven?"
+    );
+    expect(result).not.toMatch(/3:00\s*PM/);
+    expect(result).toContain("2:00 PM ang check-in sa Original Haven (Cozy 1BR, Spacious 2BR).");
+  });
+
+  it("leaves a correct Mickey 3 PM check-in reply untouched", () => {
+    const input = "Check-in at Mickey in Lipa is 3:00 PM.";
+    expect(fixB34CheckIn3pmClaims(input, "en", "")).toBe(input);
+  });
+
+  it("leaves a correct B34 2 PM check-in reply untouched", () => {
+    const input = "Check-in at the Spacious 2BR is 2:00 PM.";
+    expect(fixB34CheckIn3pmClaims(input, "en", "")).toBe(input);
   });
 });

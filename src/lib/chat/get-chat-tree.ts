@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { chatTree, type ChatNode } from "./chat-tree";
 import { buildOccupancyNote, sanitizeChargeProse } from "@/lib/occupancy";
+import { sanitizeListingCopy } from "@/lib/kitchen-checkin-sanitizer";
 
 function fetchChatProperties() {
   return prisma.property.findMany({
@@ -102,7 +103,7 @@ export async function getChatTree(): Promise<Record<string, ChatNode>> {
   for (const p of propertiesWithRules) {
     tree[`booking-rules-${p.slug}`] = {
       id: `booking-rules-${p.slug}`,
-      message: `**House Rules — ${p.name}**\n\n${sanitizeChargeProse(p.propertyRules, {
+      message: `**House Rules — ${p.name}**\n\n${sanitizeChargeProse(sanitizeListingCopy(p.propertyRules ?? "", p.slug), {
         maxGuests: p.maxGuests,
         includedGuests: p.includedGuests,
         extraGuestFeePerNight: Number(p.extraGuestFeePerNight),

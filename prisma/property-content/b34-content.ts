@@ -75,7 +75,7 @@ export const TWO_BR: PropertySeoContent = {
   bestForSegments: [
     {
       title: "Families with kids",
-      body: "Two bedrooms, one kitchen, one garage that fits a full-size SUV. Bunk the kids together, parents in their own room. The living area gives the toddler somewhere to play that isn't your bedroom. Stove and fridge mean snacks and milk on demand. SM Lipa for diaper runs is about 20 minutes away by car. Mary Mediatrix and Lipa Medix hospitals are within 10 minutes for peace of mind.",
+      body: "Two bedrooms, one kitchen, one garage that fits a full-size SUV. Bunk the kids together, parents in their own room. The living area gives the toddler somewhere to play that isn't your bedroom. Induction cooktop and fridge mean snacks and milk on demand. SM Lipa for diaper runs is about 20 minutes away by car. Mary Mediatrix and Lipa Medix hospitals are within 10 minutes for peace of mind.",
       internalLinkLabel: "Read our family staycation guide",
       internalLinkUrl:
         "https://blog.haveninlipa.com/family-staycation-lipa-city-batangas/",
@@ -107,7 +107,7 @@ export const TWO_BR: PropertySeoContent = {
       section: "Kitchen (full)",
       body: "You can cook a full Filipino breakfast (tapsilog, longsilog, hot sinigang) without buying a single piece of equipment. Bring the groceries, that's it.",
       items: [
-        "Stove (gas) with ventilation hood",
+        "Induction cooktop with ventilation hood",
         "Refrigerator with freezer",
         "Microwave, electric kettle, rice cooker, drip coffee maker",
         "Pots, pans, cooking utensils, knives, chopping board",
@@ -223,7 +223,7 @@ export const TWO_BR: PropertySeoContent = {
     {
       question: "Can we cook in the unit?",
       answer:
-        "Yes. Full stove, full kitchen, all cookware. Bring groceries from SM Lipa or the public market.",
+        "Yes. Induction cooktop, full kitchen, all cookware. Bring groceries from SM Lipa or the public market.",
     },
     {
       question: "Is the village quiet at night?",
@@ -245,7 +245,7 @@ export const TWO_BR: PropertySeoContent = {
     "Spacious 2BR vacation rental living room in Lipa City Batangas with sofa Netflix TV",
     "Master bedroom with queen bed and AC at HavenInLipa 2BR rental Lipa City",
     "Second bedroom with double and single bed at HavenInLipa 2BR rental Lipa",
-    "Full kitchen with stove fridge and cookware at HavenInLipa 2BR Lipa City rental",
+    "Full kitchen with induction cooktop, fridge and cookware at HavenInLipa 2BR Lipa City rental",
     "Dining table for 6 at HavenInLipa 2BR Lipa City vacation rental",
     "Bathroom with shower and water heater at HavenInLipa 2BR Lipa City rental",
     "HavenInLipa 2BR vacation rental exterior in gated Lipa City Batangas village",
@@ -311,7 +311,7 @@ export const ONE_BR: PropertySeoContent = {
     {
       section: "Kitchen (full)",
       items: [
-        "Stove (gas) with ventilation",
+        "Induction cooktop with ventilation",
         "Refrigerator with freezer",
         "Microwave, electric kettle, drip coffee maker, rice cooker",
         "Pots, pans, knives, chopping board, cooking utensils",

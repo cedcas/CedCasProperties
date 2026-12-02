@@ -2106,6 +2106,69 @@ blog's channel — the November 2026 GA4 attribution review's starting question.
 None
 ---
 
+## DEC-042 — Every kitchen is induction-only (never gas); checkout is 12 noon at both houses; B34 check-in is 2 PM, B38/Mickey is 3 PM — enforced independently of the DB row
+
+Date: 2026-12-02
+Status: Active. Code on branch `content/haven-induction-checkout-120226`, **not merged,
+not deployed. Production `Property.amenityDetails`/`propertyFaqs` rows still need a manual
+admin edit** — this change does not write to the database.
+Area: Website / Haven (AI chat)
+
+### Decision
+Settled facts, restated so they are never re-litigated:
+- Every Haven in Lipa kitchen (B34: Cozy 1BR, Spacious 2BR; B38 "Mickey in Lipa": Sleeps
+  7/11/15) has an **induction cooktop only** — there is never a gas stove, gas burner, or
+  LPG at any listing.
+- **Checkout is 12 noon** at both houses, every time.
+- **Check-in is 2:00 PM at B34** (Cozy 1BR, Spacious 2BR / "Original Haven") and **3:00 PM
+  at B38** (Mickey in Lipa) — these two times are never interchangeable; a B34 listing's
+  check-in is never 3 PM, and Mickey's is never 2 PM.
+
+These facts are enforced in three independent layers (prompt instruction alone is guidance,
+not an enforcement boundary — DEC-029's precedent):
+1. `buildOwnerFactsPrompt()` (`src/lib/haven/owner-facts.ts`) states all three facts in
+   English and Tagalog, including instructing Haven to ignore a stale "gas"/"stove" tool
+   result or amenity row.
+2. `src/lib/kitchen-checkin-sanitizer.ts` — a new, pure, render/tool-result-time rewriter
+   (`rewriteStoveToInduction`, `rewriteB34CheckInTime`, `sanitizeListingCopy`/
+   `sanitizeListingCopyDeep`) that rewrites stale "Stove (gas)"/bare "Stove" kitchen copy to
+   "Induction cooktop", and (B34 slugs only) a stale "3pm check-in" mention to "2pm". Wired
+   into Haven's tools (`get_property_details`, `find_amenity`, `get-chat-tree.ts`'s static
+   chat-tree house-rules node) and the public property page
+   (`src/app/properties/[slug]/page.tsx`), so a deploy fixes the live pages and Haven's tool
+   results even before the production DB row is hand-corrected.
+3. A post-generation guard on Haven's own reply text (`fixGasStoveClaims`,
+   `fixCheckoutElevenAmClaims`, `fixB34CheckIn3pmClaims` in `owner-facts.ts`, wired into
+   `chat-service.ts`'s pipeline) rewrites a hallucinated "gas stove" claim, an "11 AM"/
+   "alas-onse" checkout claim, or a B34-attributed 3 PM check-in claim to the correct fact,
+   in the reply's own language — never touching a correct Mickey 3 PM check-in statement.
+
+### Reason
+Cedric (Owner) flagged a Haven chat on 2026-12-02 (America/Chicago): Haven told a guest
+there is a gas stove and that checkout is 11 AM — both wrong. Root cause: the B34 seed and
+live production `amenityDetails` said `"Stove (gas) with ventilation hood"` / `"Stove (gas)
+with ventilation"` (Spacious 2BR / Cozy 1BR), and Mickey's said a bare `"Stove with
+ventilation"` — neither ever said induction, so Haven's `get_property_details`/
+`find_amenity` tool results (and the public property pages) were themselves wrong. The 11
+AM checkout time is not in the repo anywhere (seed, FAQ, chat-tree, `/terms`, Welcome Book
+all already say 12 noon) — most likely a generic-hotel-knowledge hallucination, and/or a
+misreading of the B34 Welcome Book's check-out step ("tell the caretaker about an hour
+before leaving"), which is a courtesy heads-up, not a different checkout time.
+
+### Implications
+- `prisma/property-content/b34-content.ts` and `prisma/property-content/mickey-content.ts`
+  (the seed source) no longer say "Stove (gas)" or a bare kitchen "Stove" anywhere —
+  verified by `src/lib/__tests__/no-gas-stove-content.test.ts`.
+- Production `Property.amenityDetails`/`propertyFaqs` rows are **not** rewritten by this
+  change (no DB write, no migration) — the sanitizer and owner facts are the stopgap until
+  an operator re-runs the seed or hand-edits the admin rows.
+- Does not change check-in times, the early/late hourly fees (₱400 Mickey / ₱300 Original
+  Haven, DEC-036), rates, or Wi-Fi wording policy.
+
+### Supersedes
+None
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`

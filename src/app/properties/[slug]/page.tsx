@@ -13,6 +13,7 @@ import Testimonials from "@/components/sections/Testimonials";
 import { buildPropertyJsonLd } from "@/lib/property-schema";
 import { clampSeoTitle, socialMetadata, stripBrandSuffix } from "@/lib/seo-metadata";
 import { buildOccupancyNote, normalizePricingProse, sanitizeChargeProse } from "@/lib/occupancy";
+import { sanitizeListingCopy } from "@/lib/kitchen-checkin-sanitizer";
 import { buildPropertyPageH1 } from "@/lib/property-name";
 import { getBestFor } from "@/lib/property-display";
 import { selectFeaturedTestimonials } from "@/lib/testimonials";
@@ -179,13 +180,16 @@ export default async function PropertyDetailPage({
     ? [featuredUrl, ...rawImages.filter((u) => u !== featuredUrl)]
     : rawImages;
   const amenities: string[] = safeJsonParse(property.amenities, []);
-  const imageAlts: string[] = safeJsonParse(property.imageAlts, []);
-  const bestForSegments: BestForSegment[] = safeJsonParse(property.bestForSegments, []);
-  const amenityDetails: AmenitySection[] = safeJsonParse(property.amenityDetails, []);
+  // Sanitized against stale "Stove (gas)" / B34-only 3pm-check-in copy before parsing, so a
+  // deploy fixes the live page even before the production DB row is hand-corrected (see
+  // kitchen-checkin-sanitizer.ts, DEC-042).
+  const imageAlts: string[] = safeJsonParse(sanitizeListingCopy(property.imageAlts ?? "[]", property.slug), []);
+  const bestForSegments: BestForSegment[] = safeJsonParse(sanitizeListingCopy(property.bestForSegments ?? "[]", property.slug), []);
+  const amenityDetails: AmenitySection[] = safeJsonParse(sanitizeListingCopy(property.amenityDetails ?? "[]", property.slug), []);
   const neighborhoodPlaces: NeighborhoodGroup[] = safeJsonParse(property.neighborhoodPlaces, []);
-  const housePolicies: HousePolicies = safeJsonParse(property.housePolicies, {});
+  const housePolicies: HousePolicies = safeJsonParse(sanitizeListingCopy(property.housePolicies ?? "{}", property.slug), {});
   const pricingNotes: PricingNotes = safeJsonParse(property.pricingNotes, {});
-  const propertyFaqs: PropertyFaq[] = safeJsonParse(property.propertyFaqs, []);
+  const propertyFaqs: PropertyFaq[] = safeJsonParse(sanitizeListingCopy(property.propertyFaqs ?? "[]", property.slug), []);
   const coverImage = featuredUrl || images[0] || null;
   const bestFor = getBestFor(property.slug);
   const featuredTestimonials = selectFeaturedTestimonials(reviewTestimonials);
@@ -565,7 +569,7 @@ export default async function PropertyDetailPage({
                   )}
                   {property.propertyRules && (
                     <div className="mt-3 pt-3 border-t border-black/[.06] whitespace-pre-line">
-                      {sanitizeChargeProse(property.propertyRules, occupancy)}
+                      {sanitizeChargeProse(sanitizeListingCopy(property.propertyRules, property.slug), occupancy)}
                     </div>
                   )}
                   <div className="text-[13px] text-charcoal/55 pt-2">
