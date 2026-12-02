@@ -128,8 +128,8 @@ export async function generateMetadata(): Promise<Metadata> {
       : "Lipa Wedding Destination Stays Near Venues";
 
   const description = range
-    ? `Planning a wedding in Lipa? We’re not the venue — we’re where the wedding party stays: whole homes for ${range} guests near Lipa’s churches and venues.`
-    : "Planning a wedding in Lipa? We’re not the venue — we’re where the wedding party and guests stay: whole homes near Lipa’s churches and venues. Book direct.";
+    ? `Looking for a wedding destination in Lipa? We’re not the venue — we’re where the party stays: whole homes for ${range} guests near Lipa’s churches.`
+    : "Looking for a wedding destination in Lipa? We’re not the venue — we’re where the wedding party stays: whole homes near Lipa’s churches and venues.";
 
   return {
     title,
@@ -222,6 +222,14 @@ export default async function WeddingsAccommodationPage() {
     {
       q: "Is Lipa a good wedding destination?",
       a: "For a church wedding, yes. Lipa is called the Little Rome of the Philippines for its many churches, monasteries and shrines, and most weddings here are church weddings. It's also about one hour from central Manila, traffic permitting, so guests from the city can drive down for the weekend.",
+    },
+    {
+      q: "Is Lipa easy to reach for an out-of-town wedding?",
+      a: "Yes. It's about one hour from central Manila, traffic permitting, so most of your out-of-town guests can drive down for the weekend rather than needing a flight or an overnight bus.",
+    },
+    {
+      q: "Do we have to be getting married to book?",
+      a: "No. Wedding parties are one of the groups we host most often because the whole-house format suits them, but the houses are open to any stay — before or after you're married, or not getting married at all.",
     },
     {
       q: "How far are your homes from Lipa's churches and venues?",
@@ -317,7 +325,7 @@ export default async function WeddingsAccommodationPage() {
               style={{ color: "#3B5323" }}
             >
               <span className="block w-7 h-0.5 rounded bg-forest" />
-              Lipa wedding accommodation
+              A wedding destination in Lipa
             </span>
             <h1
               className="font-serif font-semibold text-charcoal leading-tight mb-6"
@@ -326,7 +334,10 @@ export default async function WeddingsAccommodationPage() {
               Getting Married in Lipa? Here&rsquo;s Where Your Wedding Party Stays
             </h1>
             <div className={`${prose} space-y-4`}>
-              <p>Every wedding in Lipa has the same gap in the plan.</p>
+              <p>
+                If you&rsquo;re searching for a wedding destination in Lipa, you&rsquo;ve probably
+                already found the venue. What every wedding here still has is the same gap in the plan.
+              </p>
               <p>
                 You&rsquo;ve booked the venue. It seats eighty, it photographs beautifully, and it
                 sleeps nobody. So the entourage scatters across hotel rooms, the bridesmaids get
@@ -357,7 +368,7 @@ export default async function WeddingsAccommodationPage() {
               weddings, the owner-verified drive times below, and the "about one hour
               from central Manila" wording shared with /staycation and /faq. */}
           <section className="mb-16">
-            <h2 className={h2}>Why couples choose Lipa as a wedding destination</h2>
+            <h2 className={h2}>Why couples pick a wedding destination in Lipa</h2>
             <div className={`${prose} space-y-4`}>
               <p>
                 Lipa is called the {lead("Little Rome of the Philippines")} — it has more churches,

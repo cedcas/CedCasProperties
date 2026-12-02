@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_OG_IMAGE, SEO_FIELD_MAX, normalizeSeoField, socialMetadata, stripBrandSuffix } from "@/lib/seo-metadata";
+import {
+  DEFAULT_OG_IMAGE,
+  HOME_URL,
+  SEO_FIELD_MAX,
+  TITLE_SUFFIX,
+  clampSeoTitle,
+  normalizeSeoField,
+  socialMetadata,
+  stripBrandSuffix,
+} from "@/lib/seo-metadata";
 
 /**
  * Page-level title + social metadata contract (2026-09-30 SEO audit).
@@ -37,6 +46,42 @@ describe("stripBrandSuffix", () => {
 
   it("never strips a title down to nothing", () => {
     expect(stripBrandSuffix("| Haven in Lipa")).toBe("| Haven in Lipa");
+  });
+});
+
+describe("clampSeoTitle", () => {
+  it("leaves a title that already fits the rendered budget untouched", () => {
+    expect(clampSeoTitle("Cozy 1BR Haven in Lipa City")).toBe("Cozy 1BR Haven in Lipa City");
+  });
+
+  it("caps the rendered title (title + ' | Haven in Lipa') at 60 chars, cutting at a segment separator", () => {
+    // Budget is 60 - 16 (TITLE_SUFFIX) = 44 chars. "Cozy 1BR Haven, " is 16
+    // chars, leaving the one comma well inside the 44-char window.
+    const long = "Cozy 1BR Haven, " + "x".repeat(50);
+    const clamped = clampSeoTitle(long);
+    expect((clamped + TITLE_SUFFIX).length).toBeLessThanOrEqual(60);
+    expect(clamped).toBe("Cozy 1BR Haven");
+  });
+
+  it("falls back to a word boundary when there's no segment separator to cut at", () => {
+    const long = "A".repeat(10) + " " + "B".repeat(60);
+    const clamped = clampSeoTitle(long);
+    expect((clamped + TITLE_SUFFIX).length).toBeLessThanOrEqual(60);
+    expect(clamped.endsWith("B")).toBe(false); // never mid-word
+  });
+
+  it("never leaves trailing punctuation or whitespace", () => {
+    const clamped = clampSeoTitle(
+      "Mickey in Lipa — Full Family House, Sleeps 15, Netflix, Wi-Fi, AC, Parking, Kitchen"
+    );
+    expect(clamped).not.toMatch(/[\s,;:–—-]$/);
+  });
+});
+
+describe("HOME_URL", () => {
+  it("is an absolute URL with exactly one trailing slash (matches the sitemap's home entry)", () => {
+    expect(HOME_URL).toMatch(/^https?:\/\/[^/]+\/$/);
+    expect(HOME_URL.endsWith("//")).toBe(false);
   });
 });
 
