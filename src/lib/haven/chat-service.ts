@@ -78,6 +78,9 @@ import {
   isLargeGroupToolCall,
   buildLargeGroupHandoffReply,
   parseGuestCount,
+  fixGasStoveClaims,
+  fixCheckoutElevenAmClaims,
+  fixB34CheckIn3pmClaims,
 } from "./owner-facts";
 import {
   isWifiOrAccessRequest,
@@ -565,7 +568,13 @@ async function runToolLoop(body: ChatRequestBody, now: Date): Promise<ToolLoopRe
   const affordFixed = replaceBannedAffordPhrasing(propertyKnown, lang, guestMessages);
   const noBudgetAsk = stripBudgetQuestions(affordFixed);
   const kidsClaimFixed = removeKidsFreeClaims(noBudgetAsk, lang);
-  const dadalawFixed = fixDadalawPhrasing(kidsClaimFixed, lang);
+  // Owner incident (2026-12-02, DEC-042): never let a "gas stove" claim, an "11 AM" checkout
+  // claim, or a B34-attributed 3 PM check-in claim reach the guest — independent backstop
+  // for the same facts in buildOwnerFactsPrompt (owner-facts.ts).
+  const gasStoveFixed = fixGasStoveClaims(kidsClaimFixed, lang, guestMessages);
+  const checkoutTimeFixed = fixCheckoutElevenAmClaims(gasStoveFixed, lang, guestMessages);
+  const b34CheckInFixed = fixB34CheckIn3pmClaims(checkoutTimeFixed, lang, guestMessages);
+  const dadalawFixed = fixDadalawPhrasing(b34CheckInFixed, lang);
   // Owner incident (2026-11-13): swap the roundabout "Tinitingnan ko muna kung ilan tao
   // kayo" filler for a direct guest-count ask, and the informal "mo" pronoun ("ang dating
   // mo") for the respectful "ninyo" register Haven otherwise keeps throughout.
