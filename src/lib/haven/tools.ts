@@ -618,9 +618,9 @@ const checkEarlyLateTool: HavenToolSpec<z.infer<typeof checkEarlyLateSchema>> = 
   },
   schema: checkEarlyLateSchema,
   handler: async ({ slug, date, kind }) => {
-    // Default fee label before a listing is resolved — the both-rates description, never
-    // a flat/guessed number (DEC-036). Once a listing resolves, `feeLabel` below carries
-    // that listing's own rate instead.
+    // Default fee label before a listing is resolved — never a guessed number for an
+    // unrecognized listing. Once a listing resolves, `feeLabel` below carries its rate
+    // instead, the same flat ₱200/hour every known listing publishes (DEC-043).
     const unknown = (reason: string, standardTime: string | null = null, fee = HOURLY_FEE_RATES_DESCRIPTION): EarlyLateResult => ({
       status: "unknown",
       reason,

@@ -215,7 +215,7 @@ describe("check_early_late", () => {
         status: "not_possible",
         reason: "Another guest is staying the night before and the house won't be ready early that day.",
         standardTime: "3:00 PM",
-        fee: "₱300/hour",
+        fee: "₱200/hour",
       });
     });
   });
@@ -231,7 +231,7 @@ describe("check_early_late", () => {
         status: "not_possible",
         reason: "Another guest is checking in that same day, so a late checkout isn't possible.",
         standardTime: "12:00 PM (noon)",
-        fee: "₱300/hour",
+        fee: "₱200/hour",
       });
     });
   });
@@ -241,12 +241,12 @@ describe("check_early_late", () => {
     availabilityApi.getInventoryScopeConflicts.mockResolvedValue([]);
 
     return runHavenTool("check_early_late", { slug: "cozy-1-bedroom", date: "2026-11-15", kind: "early_checkin" }).then((result) => {
-      expect(result).toMatchObject({ status: "likely_possible", standardTime: "3:00 PM", fee: "₱300/hour" });
+      expect(result).toMatchObject({ status: "likely_possible", standardTime: "3:00 PM", fee: "₱200/hour" });
       expect((result as { reason: string }).reason).toMatch(/subject to confirmation/i);
     });
   });
 
-  it("states the ₱400/hour Mickey in Lipa rate, not the Original Haven rate", () => {
+  it("states the flat ₱200/hour rate for a Mickey in Lipa listing too (DEC-043)", () => {
     db.property.findFirst.mockResolvedValue({ id: 1, housePolicies });
     availabilityApi.getInventoryScopeConflicts.mockResolvedValue([]);
 
@@ -255,7 +255,7 @@ describe("check_early_late", () => {
       date: "2026-11-15",
       kind: "late_checkout",
     }).then((result) => {
-      expect(result).toMatchObject({ status: "likely_possible", fee: "₱400/hour" });
+      expect(result).toMatchObject({ status: "likely_possible", fee: "₱200/hour" });
     });
   });
 
@@ -457,12 +457,12 @@ describe("get_property_details", () => {
 
     expect(result.fees).toEqual({
       extraGuestFeePerNight: 300,
-      earlyCheckInPerHour: 300,
-      lateCheckoutPerHour: 300,
+      earlyCheckInPerHour: 200,
+      lateCheckoutPerHour: 200,
     });
   });
 
-  it("returns the ₱400/hour Mickey in Lipa fee for a Mickey listing", async () => {
+  it("returns the flat ₱200/hour fee for a Mickey listing too, independent of its extra-guest-per-night fee (DEC-043)", async () => {
     db.property.findFirst.mockResolvedValue({
       slug: "mickey-in-lipa--full-family-house--sleeps-15",
       name: "Mickey Full Family House",
@@ -483,8 +483,8 @@ describe("get_property_details", () => {
       slug: "mickey-in-lipa--full-family-house--sleeps-15",
     })) as { fees: { earlyCheckInPerHour: number | null; lateCheckoutPerHour: number | null } };
 
-    expect(result.fees.earlyCheckInPerHour).toBe(400);
-    expect(result.fees.lateCheckoutPerHour).toBe(400);
+    expect(result.fees.earlyCheckInPerHour).toBe(200);
+    expect(result.fees.lateCheckoutPerHour).toBe(200);
   });
 
   it("never defaults the hourly fee back to ₱200 for an unrecognized listing group", async () => {

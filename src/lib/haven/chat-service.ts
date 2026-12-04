@@ -81,6 +81,7 @@ import {
   fixGasStoveClaims,
   fixCheckoutElevenAmClaims,
   fixB34CheckIn3pmClaims,
+  fixEarlyLateHourlyFeeClaims,
 } from "./owner-facts";
 import {
   isWifiOrAccessRequest,
@@ -574,7 +575,13 @@ async function runToolLoop(body: ChatRequestBody, now: Date): Promise<ToolLoopRe
   const gasStoveFixed = fixGasStoveClaims(kidsClaimFixed, lang, guestMessages);
   const checkoutTimeFixed = fixCheckoutElevenAmClaims(gasStoveFixed, lang, guestMessages);
   const b34CheckInFixed = fixB34CheckIn3pmClaims(checkoutTimeFixed, lang, guestMessages);
-  const dadalawFixed = fixDadalawPhrasing(b34CheckInFixed, lang);
+  // Owner correction (2026-12-03, DEC-043): the early check-in/late checkout hourly fee is
+  // a flat ₱200/hour at both houses, superseding DEC-036's ₱400/hr Mickey in Lipa / ₱300/hr
+  // Original Haven in Lipa split — never let a stale ₱300/₱400-per-hour claim for THIS fee
+  // reach the guest. Scoped so a correct ₱300/₱400 extra-guest-per-night statement is
+  // untouched (see owner-facts.ts).
+  const earlyLateFeeFixed = fixEarlyLateHourlyFeeClaims(b34CheckInFixed, lang, guestMessages);
+  const dadalawFixed = fixDadalawPhrasing(earlyLateFeeFixed, lang);
   // Owner incident (2026-11-13): swap the roundabout "Tinitingnan ko muna kung ilan tao
   // kayo" filler for a direct guest-count ask, and the informal "mo" pronoun ("ang dating
   // mo") for the respectful "ninyo" register Haven otherwise keeps throughout.
@@ -640,10 +647,10 @@ async function runToolLoop(body: ChatRequestBody, now: Date): Promise<ToolLoopRe
     lang,
     englishMode
   );
-  // DEC-036: the early check-in/late checkout rate differs by listing group (₱400/hr
-  // Mickey in Lipa, ₱300/hr Original Haven in Lipa) — when this turn already knows which
-  // listing is being discussed, a hallucinated rate is corrected to THAT listing's own
-  // rate rather than the generic both-rates fallback.
+  // DEC-043: the early check-in/late checkout rate is a flat ₱200/hour at both houses
+  // (superseding DEC-036's per-listing ₱400/hr Mickey in Lipa / ₱300/hr Original Haven in
+  // Lipa split) — a hallucinated rate is corrected to that same flat rate either way, known
+  // listing or not.
   const hourlyFeeFallback = buildHourlyFeeFallbackText(
     propertyResolution.status === "unique" ? hourlyFeeRateFor(propertyResolution.slug) : null
   );

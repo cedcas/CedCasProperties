@@ -897,9 +897,9 @@ describe("handleHavenChat — owner guardrails and facts (DEC-029 addendum, 2026
     expect(result.reply).toContain("m.me/haveninlipa");
   });
 
-  it("corrects a stale ₱200/hour claim to the published per-listing rates when no listing is known (DEC-036)", async () => {
+  it("corrects a stale ₱400/₱300 per-listing claim to the flat ₱200/hour rate when no listing is known (DEC-043)", async () => {
     providerChat.mockResolvedValue({
-      text: "Early check-in is ₱200 per hour, subject to availability.",
+      text: "Early check-in is ₱400 per hour for Mickey in Lipa, or ₱300 per hour for Original Haven.",
       toolCalls: [],
       usage: { inputTokens: 5, outputTokens: 5 },
       stopReason: "end_turn",
@@ -911,12 +911,12 @@ describe("handleHavenChat — owner guardrails and facts (DEC-029 addendum, 2026
       "1.2.3.4"
     );
 
-    expect(result.reply).not.toContain("₱200");
-    expect(result.reply).toContain("₱400/hour");
-    expect(result.reply).toContain("₱300/hour");
+    expect(result.reply).not.toContain("₱400");
+    expect(result.reply).not.toContain("₱300");
+    expect(result.reply).toContain("₱200 per hour");
   });
 
-  it("allows a correct ₱300/hour (Original Haven) early check-in claim through the price guard once the listing is known", async () => {
+  it("corrects a stale ₱300/hour (old Original Haven) early check-in claim to ₱200/hour even once the listing is known", async () => {
     providerChat.mockResolvedValue({
       text: "Early check-in is ₱300 per hour, subject to availability.",
       toolCalls: [],
@@ -930,10 +930,11 @@ describe("handleHavenChat — owner guardrails and facts (DEC-029 addendum, 2026
       "1.2.3.4"
     );
 
-    expect(result.reply).toContain("₱300 per hour");
+    expect(result.reply).not.toContain("₱300");
+    expect(result.reply).toContain("₱200 per hour");
   });
 
-  it("still corrects a leftover ₱200/hour claim to that listing's own rate once a Mickey in Lipa listing is known", async () => {
+  it("leaves a correct ₱200/hour late checkout claim untouched once a Mickey in Lipa listing is known", async () => {
     providerChat.mockResolvedValue({
       text: "Late checkout is ₱200/hour, subject to confirmation.",
       toolCalls: [],
@@ -947,8 +948,25 @@ describe("handleHavenChat — owner guardrails and facts (DEC-029 addendum, 2026
       "1.2.3.4"
     );
 
-    expect(result.reply).not.toContain("₱200");
-    expect(result.reply).toContain("₱400/hour");
+    expect(result.reply).toContain("₱200/hour");
+  });
+
+  it("leaves a correct ₱400/₱300 extra-guest-per-night claim untouched — never confused with the hourly fee (DEC-043)", async () => {
+    providerChat.mockResolvedValue({
+      text: "There's an extra guest fee of ₱300 per guest per night at Original Haven, or ₱400 per guest per night at Mickey in Lipa.",
+      toolCalls: [],
+      usage: { inputTokens: 5, outputTokens: 5 },
+      stopReason: "end_turn",
+    });
+
+    const { handleHavenChat } = await freshChatService();
+    const result = await handleHavenChat(
+      validBody({ messages: [{ role: "user", content: "How much is the extra guest fee?" }] }),
+      "1.2.3.4"
+    );
+
+    expect(result.reply).toContain("₱300 per guest per night");
+    expect(result.reply).toContain("₱400 per guest per night");
   });
 
   it("fixes 'ilang guests ang dadalaw' phrasing in a Tagalog reply", async () => {

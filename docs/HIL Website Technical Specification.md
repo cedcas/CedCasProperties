@@ -1,6 +1,18 @@
 # Haven in Lipa — Website Technical Specification
 
-> **Last updated:** 2026-12-02 (Haven: induction cooktop only, checkout 12 noon,
+> **Last updated:** 2026-12-03 (Early check-in/late checkout reverts to a flat ₱200/hour at
+> both houses, [DEC-043](HIL_DECISIONS.md), superseding DEC-036's ₱400/hour Mickey in Lipa /
+> ₱300/hour Original Haven in Lipa split — Cedric's own correction. `src/lib/hourly-fee.ts`
+> publishes a flat 200 for every known listing (still `null` for an unrecognized one); every
+> call site (admin Additional Charge API/UI, Haven's `get_property_details`/
+> `check_early_late` tools, `owner-facts.ts`, `post-process.ts`'s price-guard fallback,
+> `system-prompt.ts`, guest-facing FAQ/terms/chat-tree copy) resolves the new flat rate
+> automatically; a new post-process guard, `fixEarlyLateHourlyFeeClaims`
+> (`src/lib/haven/owner-facts.ts`), rewrites a stale ₱300/₱400-per-hour early/late claim to
+> ₱200/hour, scoped so it never touches the unrelated, unaffected ₱300/₱400
+> extra-guest-per-night fees — see Haven AI Chat below; branch
+> `content/early-late-fee-200-120326`, built on `origin/dev`, PR opened into `dev`, not
+> merged, no migration). Prior: 2026-12-02 (Haven: induction cooktop only, checkout 12 noon,
 > [DEC-042](HIL_DECISIONS.md) — Haven told a guest there's a gas stove and that checkout is
 > 11 AM, both wrong; seed content (`prisma/property-content/{b34,mickey}-content.ts`) no
 > longer says "Stove (gas)"/bare "Stove"; new `src/lib/kitchen-checkin-sanitizer.ts` rewrites
@@ -1870,7 +1882,7 @@ Admin create/edit ([DiscountCodesClient.tsx](../src/app/admin/discount-codes/Dis
 
 **Admin (on the booking detail page — no separate screen).** [AdditionalChargesManager.tsx](../src/components/admin/AdditionalChargesManager.tsx) renders an "Additional Charges" section inside [admin/bookings/[id]/page.tsx](../src/app/admin/bookings/%5Bid%5D/page.tsx): a "Charge type" selector (**Custom charge** / **Early Check-In** / **Late Checkout**) above the add form, and a per-charge list with **Mark paid · Cancel · Resend · Copy link · Copy SMS · Delete**. Custom charge shows the original reason + amount fields; the two hourly fee types swap those for a whole-hours input with a live description/rate/total preview before submit. APIs follow the discount-codes pattern (`auth()` guard, whitelisted PATCH, `logAction` audit): `POST /api/admin/charges` (create + auto-email guest) and `PATCH/DELETE /api/admin/charges/[id]` (PATCH whitelists only `status` → paid/cancelled and `resend: true`).
 
-**Early Check-In / Late Checkout (added 2026-09-06, DEC-014; per-listing rate 2026-11-17, DEC-036).** The published early-check-in and late-checkout fee is a specialized creation mode of the same `AdditionalCharge` model and routes — no new columns, no parallel fee system. The rate is **not** flat: **₱400/hour** for the three Mickey in Lipa (B38) listings, **₱300/hour** for the two Original Haven in Lipa (B34) listings (`cozy-1-bedroom`, `spacious-2-bedroom`) — resolved via `hourlyFeeRateFor(slug)` in [src/lib/hourly-fee.ts](../src/lib/hourly-fee.ts), the single source of truth for both rates, the two fee-type labels, and whole-hours validation (`isValidHours` rejects zero, negative, decimal, and non-numeric values; there is no fractional-quantity precedent anywhere else in this codebase's pricing logic, so hours are whole numbers only). An unrecognized listing returns `null` from `hourlyFeeRateFor` — never a silent fallback to either rate or to the old flat ₱200. `POST /api/admin/charges` accepts either the original `{ description, amount }` body or `{ feeType: "early_checkin" | "late_checkout", hours }`; when `feeType` is present the server — never the client — looks up the booking's own `property.slug`, resolves its rate, computes `amount = hours × rate`, and builds the `description` string via `buildHourlyFeeDescription(feeType, hours, rate)`. `AdditionalChargesManager.tsx` takes a `propertySlug` prop (passed from the booking detail page's own `booking.property.slug`) so the admin UI's "Charge type" dropdown and live total preview show the correct rate for that booking's listing, disabling the two hourly fee types if the listing somehow resolves to neither group. Everything past that point — token, guest email, admin log, PATCH/DELETE, the `/pay/[token]` guest payment page, the status-based duplicate-payment guard — is the unmodified path every other additional charge already uses. This is an admin-assessed charge for an approved accommodation request; nothing auto-imposes it from check-in/checkout timestamps, and there is no guest self-service purchase flow for it.
+**Early Check-In / Late Checkout (added 2026-09-06, DEC-014; per-listing rate 2026-11-17—2026-12-03, DEC-036; reverted to a flat rate 2026-12-03, DEC-043).** The published early-check-in and late-checkout fee is a specialized creation mode of the same `AdditionalCharge` model and routes — no new columns, no parallel fee system. The rate is a flat **₱200/hour at every listing** — Mickey in Lipa (B38) and Original Haven in Lipa (B34: `cozy-1-bedroom`, `spacious-2-bedroom`) alike — resolved via `hourlyFeeRateFor(slug)` in [src/lib/hourly-fee.ts](../src/lib/hourly-fee.ts), the single source of truth for the rate, the two fee-type labels, and whole-hours validation (`isValidHours` rejects zero, negative, decimal, and non-numeric values; there is no fractional-quantity precedent anywhere else in this codebase's pricing logic, so hours are whole numbers only). An unrecognized listing returns `null` from `hourlyFeeRateFor` — never a silent fallback to 200 or any other number. `POST /api/admin/charges` accepts either the original `{ description, amount }` body or `{ feeType: "early_checkin" | "late_checkout", hours }`; when `feeType` is present the server — never the client — looks up the booking's own `property.slug`, resolves its rate, computes `amount = hours × rate`, and builds the `description` string via `buildHourlyFeeDescription(feeType, hours, rate)`. `AdditionalChargesManager.tsx` takes a `propertySlug` prop (passed from the booking detail page's own `booking.property.slug`) so the admin UI's "Charge type" dropdown and live total preview show the correct rate for that booking's listing, disabling the two hourly fee types if the listing somehow resolves to no published listing at all. Everything past that point — token, guest email, admin log, PATCH/DELETE, the `/pay/[token]` guest payment page, the status-based duplicate-payment guard — is the unmodified path every other additional charge already uses. This is an admin-assessed charge for an approved accommodation request; nothing auto-imposes it from check-in/checkout timestamps, and there is no guest self-service purchase flow for it.
 
 **Guest (public, no auth).** [pay/[token]/page.tsx](../src/app/pay/%5Btoken%5D/page.tsx) is `force-dynamic`, `noindex`, and branches on status (payable / awaiting-verification / paid / cancelled / 404). [ChargePaymentClient.tsx](../src/components/charge/ChargePaymentClient.tsx) reuses the booking **PaymentQR** component (GCash/BPI) and Stripe **Elements** (card). `POST /api/charges/[token]/pay` handles both: GCash/BPI → `awaiting_verification` + admin verify email; card → retrieves the PaymentIntent, requires `status === "succeeded"`, then marks `paid` and records the 6% fee. The route is public (middleware only guards `/admin/*`).
 
@@ -2567,11 +2579,11 @@ buttons and "Talk to a Human" link are unaffected either way.
   injected into `system-prompt.ts`'s prompt and states the 24-guest combined capacity cap
   (counts adults; no documented kids/babies age policy — Haven must say the team will
   confirm via Messenger, never promise flexibility or that kids/babies are free/uncounted),
-  full payment up front (no half payment, no deposit), the per-listing early-check-in/
-  late-checkout rate — ₱400/hour for Mickey in Lipa listings, ₱300/hour for Original Haven
-  in Lipa listings (DEC-036, 2026-11-17, superseding the old flat ₱200/hour) — stating the
-  one rate that applies once a listing is known, or both when it isn't, always subject to
-  availability, quiet hours (10 PM–8 AM) plus the
+  full payment up front (no half payment, no deposit), the flat early-check-in/
+  late-checkout rate — ₱200/hour at BOTH houses (DEC-043, 2026-12-03, superseding
+  DEC-036's 2026-11-17 per-listing ₱400/hour Mickey in Lipa / ₱300/hour Original Haven in
+  Lipa split) — stating the same rate regardless of which listing is involved, always
+  subject to availability, quiet hours (10 PM–8 AM) plus the
   no-pets/no-smoking-inside/no-parties-without-approval house rules that are the same at
   every listing, and the karaoke/amenities caution (answer only from `amenities`/
   `amenityDetails`, never infer equipment from marketing copy like "a karaoke-and-lechon
@@ -2596,13 +2608,18 @@ buttons and "Talk to a Human" link are unaffected either way.
   "within your budget"/"kaya ba ng budget" is replaced with the nudge rather than silently
   dropped by the broader budget-question regex; (2) Haven must never share a Wi-Fi name/
   password or a door/gate/lock/keybox code — see `src/lib/haven/access-guard.ts` below.
-  `OWNER_FACT_ALLOWED_AMOUNTS` (currently `{400, 300}`, DEC-036) is merged into the price
-  guard's allowlist in `chat-service.ts` so either published hourly rate can be stated even
-  when no tool call happened to return it this turn; the price guard's hourly-fee fallback
-  text itself (`buildHourlyFeeFallbackText()` in `post-process.ts`) is listing-aware —
-  `chat-service.ts` passes the specific rate when `propertyResolution` already resolved a
-  single listing this turn, or `null` (both-rates wording) when it hasn't — so a stale
-  ₱200/hour claim is corrected to the right number, never a generic fallback. Independent, testable enforcement lives
+  `OWNER_FACT_ALLOWED_AMOUNTS` (currently `{200, 300, 400}`, DEC-043) is merged into the
+  price guard's allowlist in `chat-service.ts` — 200 is the published hourly rate; 300/400
+  remain allowed because they are still the published extra-guest-per-night fees (₱300/night
+  Original Haven, ₱400/night Mickey), a different, unrelated fee unaffected by DEC-043. The
+  price guard's hourly-fee fallback text (`buildHourlyFeeFallbackText()` in
+  `post-process.ts`) now produces the same ₱200/hour wording whether or not a specific
+  listing is known — so a stale/hallucinated per-hour claim is corrected to the one right
+  number either way. A dedicated post-generation guard, `fixEarlyLateHourlyFeeClaims()`
+  (`owner-facts.ts`), additionally rewrites a reply that states ₱300/₱400 per hour
+  *specifically as the early/late fee* to ₱200/hour, scoped (via an hourly-unit match: "per
+  hour"/"/hr"/"kada oras"/"bawat oras") so it never touches a correct ₱300/₱400
+  extra-guest-per-night statement. Independent, testable enforcement lives
   alongside the facts: `stripBudgetQuestions()` drops any sentence asking the guest's
   budget; `removeKidsFreeClaims()` replaces a sentence claiming kids/babies don't count or
   stay free with a Messenger-confirmation sentence; `needsCapacityHandoff()` (true for a
@@ -2682,9 +2699,9 @@ buttons and "Talk to a Human" link are unaffected either way.
   "subject to confirmation with the team." A missing property, invalid date, or a DB error
   returns `unknown` rather than fabricating a status. Returns
   `{status, reason, standardTime, fee}`, where `fee` is the resolved listing's own rate via
-  `hourlyFeeLabelFor()` (e.g. `"₱400/hour"` for a Mickey in Lipa listing, `"₱300/hour"` for
-  an Original Haven in Lipa listing, DEC-036, 2026-11-17) or
-  `HOURLY_FEE_RATES_DESCRIPTION` (both rates) when no listing resolved. `get_quote` and `find_stay`'s
+  `hourlyFeeLabelFor()` — `"₱200/hour"` for any known listing, flat at both houses (DEC-043,
+  2026-12-03, superseding DEC-036's 2026-11-17 per-listing split) — or
+  `HOURLY_FEE_RATES_DESCRIPTION` (same flat-rate wording) when no listing resolved. `get_quote` and `find_stay`'s
   per-property quote both also return a `perNight` array (`{date, weekday, rate}`, derived
   from the same `dailyRates` `computeBookingQuote` already returns) *(added 2026-10-14,
   preview-retest pass)* — so Haven can show a stay's nightly breakdown (e.g. a weekday vs.
@@ -2853,10 +2870,10 @@ buttons and "Talk to a Human" link are unaffected either way.
   may state for a stay is the exact one `get_quote`/`find_stay` returned THIS turn for the
   guest's exact `checkIn`/`checkOut` (a nightly breakdown, if shown, relays the tool's own
   `perNight` list verbatim); an early-check-in/late-checkout question never computes a
-  total for a specific number of hours (e.g. "5 hours × ₱400") — always the flat per-hour
-  rate for the listing in question (₱400/hour Mickey in Lipa, ₱300/hour Original Haven in
-  Lipa — both rates if no listing is named yet; DEC-036, 2026-11-17, superseding the
-  original flat ₱200/hour), subject to availability/confirmation, and nothing else *(both
+  total for a specific number of hours (e.g. "5 hours × ₱200") — always the flat
+  ₱200/hour rate, the same at both houses (DEC-043, 2026-12-03, superseding DEC-036's
+  2026-11-17 per-listing ₱400/₱300 split), subject to availability/confirmation, and
+  nothing else *(both
   rules added 2026-10-14, preview-retest pass — fixes an owner-reported Thu→Sat quote that
   risked reading as nights × one night's rate, and a price-guard sentence-replacement that
   nuked a correct hourly-fee fact alongside a hallucinated hours-based total)*); separately from the
@@ -2973,10 +2990,10 @@ buttons and "Talk to a Human" link are unaffected either way.
   tool results (never just the number, which used to leave broken fragments like a
   dangling "/hour") — the replacement is "You'll see the exact total at checkout." for a
   stay total, `buildHourlyFeeFallbackText(rate)` — "Early check-in and late checkout are
-  ₱400/hour [or ₱300/hour, or both-rates text when `rate` is `null`], subject to
+  ₱200/hour [the same flat wording whether `rate` is `200` or `null`], subject to
   availability and confirmation with the team." (`FALLBACK_HOURLY_FEE_TEXT` is this function
-  called with `null`, i.e. the both-rates wording; DEC-036, 2026-11-17, superseded the old
-  single flat-₱200 string constant) — for an early-check-in/late-
+  called with `null`; DEC-043, 2026-12-03, reverted this to a flat rate, superseding
+  DEC-036's 2026-11-17 per-listing ₱400/₱300 wording) — for an early-check-in/late-
   checkout context, or "For that fee, please ask us via Messenger
   (https://m.me/haveninlipa)." for any other rate/fee context (`/hour`, "fee", "charge") —
   `FEE_CONTEXT` deliberately excludes `/night`/`/day`/`/guest` as of 2026-10-22 (below), since
