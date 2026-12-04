@@ -43,9 +43,9 @@ const STATUS_LABEL: Record<string, string> = {
 
 export default function AdditionalChargesManager({ bookingId, guestName, propertySlug, initialCharges }: Props) {
   const router = useRouter();
-  // The hourly rate depends on which listing this booking is for (DEC-036) — never a flat
-  // default. `rate` is null only if the listing somehow doesn't match either published
-  // group; the hourly charge type is disabled in that case rather than guessing a number.
+  // Flat ₱200/hour at every known listing (DEC-043, superseding DEC-036's per-listing
+  // ₱400/₱300 split). `rate` is null only if the listing somehow doesn't match a published
+  // listing; the hourly charge type is disabled in that case rather than guessing a number.
   const rate = hourlyFeeRateFor(propertySlug);
   const [charges, setCharges] = useState<ChargeView[]>(initialCharges);
   const [mode, setMode] = useState<ChargeMode>("custom");

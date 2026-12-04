@@ -1,12 +1,13 @@
 // Early Check-In / Late Checkout are billed through the existing AdditionalCharge
 // flow as a specialized creation mode — same model, same routes, no parallel system.
-// Single source of truth for the published per-listing rate so the admin API, the admin
-// UI, and Haven can't drift from each other or from one another's listing group.
+// Single source of truth for the published rate so the admin API, the admin UI, and Haven
+// can't drift from each other or from one another's listing group.
 //
-// Per-listing rate (DEC-036, superseding the old flat ₱200/hour from DEC-014): ₱400/hour
-// for the three Mickey in Lipa (B38) listings, ₱300/hour for the two Original Haven in
-// Lipa (B34) listings. There is no flat/default rate — an unrecognized listing returns
-// `null` from `hourlyFeeRateFor` rather than silently falling back to either number.
+// Flat ₱200/hour for every listing (DEC-043, Cedric, 2026-12-03, superseding DEC-036's
+// per-listing ₱400/hour Mickey in Lipa / ₱300/hour Original Haven in Lipa split — the
+// Owner's own correction: he had been wrong about the per-listing split). There is still
+// no flat/default fallback for an UNRECOGNIZED listing — `hourlyFeeRateFor` returns `null`
+// for one rather than guessing 200.
 
 export type HourlyFeeType = "early_checkin" | "late_checkout";
 
@@ -20,12 +21,13 @@ const MICKEY_SLUG_PREFIX = "mickey-in-lipa";
 /** The two Original Haven in Lipa (B34) listings. */
 const ORIGINAL_HAVEN_SLUGS = new Set(["cozy-1-bedroom", "spacious-2-bedroom"]);
 
-export const HOURLY_FEE_RATE_MICKEY = 400;
-export const HOURLY_FEE_RATE_ORIGINAL_HAVEN = 300;
+/** Flat rate for every known listing (DEC-043) — kept as two named aliases so existing
+ * call sites that import either constant don't need to change. */
+export const HOURLY_FEE_RATE_MICKEY = 200;
+export const HOURLY_FEE_RATE_ORIGINAL_HAVEN = 200;
 
-/** Guest-facing both-rates phrase for when the listing isn't known yet. */
-export const HOURLY_FEE_RATES_DESCRIPTION =
-  `₱${HOURLY_FEE_RATE_MICKEY}/hour for Mickey in Lipa listings, ₱${HOURLY_FEE_RATE_ORIGINAL_HAVEN}/hour for Original Haven in Lipa listings`;
+/** Guest-facing phrase for when the listing isn't known yet — same flat rate either way. */
+export const HOURLY_FEE_RATES_DESCRIPTION = `₱${HOURLY_FEE_RATE_MICKEY}/hour at both houses`;
 
 export type PropertyLike = { slug?: string | null } | string | null | undefined;
 
@@ -35,9 +37,11 @@ function slugOf(property: PropertyLike): string | null {
 }
 
 /**
- * The published early check-in / late checkout hourly rate for a specific listing.
- * Returns `null` for an unrecognized or missing listing — callers must never substitute
- * either group's rate as a default; fall back to `HOURLY_FEE_RATES_DESCRIPTION` instead.
+ * The published early check-in / late checkout hourly rate for a specific listing — the
+ * same flat ₱200/hour for every known listing (DEC-043). Returns `null` for an
+ * unrecognized or missing listing — callers must never substitute 200 (or anything else)
+ * as a default for a listing this function doesn't recognize; fall back to
+ * `HOURLY_FEE_RATES_DESCRIPTION` instead.
  */
 export function hourlyFeeRateFor(property: PropertyLike): number | null {
   const slug = slugOf(property);
@@ -47,7 +51,7 @@ export function hourlyFeeRateFor(property: PropertyLike): number | null {
   return null;
 }
 
-/** "₱400/hour" for a known listing, or the both-rates description when the listing is unknown. */
+/** "₱200/hour" for a known listing, or the same flat-rate description when the listing is unknown. */
 export function hourlyFeeLabelFor(property: PropertyLike): string {
   const rate = hourlyFeeRateFor(property);
   return rate !== null ? `₱${rate}/hour` : HOURLY_FEE_RATES_DESCRIPTION;

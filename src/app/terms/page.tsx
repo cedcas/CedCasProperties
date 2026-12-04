@@ -24,7 +24,7 @@ export default function TermsPage() {
       <main className="bg-offwhite min-h-screen pt-28 pb-20">
         <div className="max-w-3xl mx-auto px-6">
           <h1 className="font-serif font-semibold text-charcoal text-[2rem] mb-2">Terms of Service</h1>
-          <p className="text-charcoal/40 text-[13px] mb-10">Last updated: September 6, 2026</p>
+          <p className="text-charcoal/40 text-[13px] mb-10">Last updated: December 3, 2026</p>
 
           <div className="prose-custom space-y-8 text-[14.5px] text-charcoal/75 leading-[1.85]">
             <section>
@@ -72,7 +72,7 @@ export default function TermsPage() {
               <ul className="list-disc pl-5 space-y-2">
                 <li><strong>Check-in time:</strong> 2:00 PM onwards for B34 (Cozy 1-Bedroom, Spacious 2-Bedroom); 3:00 PM onwards for B38, &ldquo;Mickey in Lipa&rdquo; (Sleeps 7 / 11 / 15).</li>
                 <li><strong>Check-out time:</strong> 12:00 PM (noon) at both properties.</li>
-                <li>Early check-in or late check-out may be available upon request, subject to availability, our cleaning schedule, and adjacent reservations, and requires advance approval. When approved, it is charged at <strong>₱400 per hour</strong> for Mickey in Lipa (Sleeps 7 / 11 / 15), or <strong>₱300 per hour</strong> for Original Haven in Lipa (Cozy 1-Bedroom, Spacious 2-Bedroom). Please mention it in the &ldquo;Special Requests&rdquo; field when booking, or message us as early as possible. Approval and payment do not guarantee an exact time until confirmed with you directly.</li>
+                <li>Early check-in or late check-out may be available upon request, subject to availability, our cleaning schedule, and adjacent reservations, and requires advance approval. When approved, it is charged at <strong>₱200 per hour</strong> at both properties. Please mention it in the &ldquo;Special Requests&rdquo; field when booking, or message us as early as possible. Approval and payment do not guarantee an exact time until confirmed with you directly.</li>
               </ul>
             </section>
 

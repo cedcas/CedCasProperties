@@ -2169,6 +2169,75 @@ before leaving"), which is a courtesy heads-up, not a different checkout time.
 None
 ---
 
+## DEC-043 — Early check-in/late checkout reverts to a flat ₱200/hour at both houses, superseding DEC-036's per-listing ₱400/₱300 split
+
+Date: 2026-12-03
+Status: Active. Built on `content/early-late-fee-200-120326` (from `origin/dev` at
+`c0f82ca`, which equals production `main` after release PR #141). PR opened into `dev`.
+No migration — see Implications.
+Area: Website / Haven (AI chat)
+
+### Decision
+Cedric (Owner) corrected himself on 2026-12-03 (America/Chicago): the early check-in /
+late checkout hourly fee is **₱200 per hour at both houses** — Original Haven in Lipa
+(B34: Cozy 1-Bedroom, Spacious 2-Bedroom) and Mickey in Lipa (B38: Sleeps 7/11/15) — not
+DEC-036's ₱400/hour Mickey / ₱300/hour Original Haven split. The policy itself is
+unchanged: still never guaranteed, still subject to the cleaning schedule, adjacent
+reservations, and team confirmation.
+
+Trigger: on 2026-12-02 Haven quoted ₱300/hour (Original Haven) and ₱400/hour (Mickey) in
+Tagalog on production — DEC-036's published rates, working exactly as designed — and the
+Owner flagged the underlying per-listing rate itself as a mistake on his part.
+
+`src/lib/hourly-fee.ts` now publishes a flat 200 for every known listing slug
+(`hourlyFeeRateFor` still returns `null`, never 200, for an unrecognized/future listing —
+the same no-silent-fallback discipline DEC-036 established). Every call site that reads it
+picks up the new figure automatically: the admin Additional Charge API/UI
+(`src/app/api/admin/charges/route.ts`, `AdditionalChargesManager.tsx`), Haven's
+`get_property_details`/`check_early_late` tools (`src/lib/haven/tools.ts`),
+`owner-facts.ts`'s prompt text, `post-process.ts`'s price-guard fallback
+(`buildHourlyFeeFallbackText`/`FALLBACK_HOURLY_FEE_TEXT`), `system-prompt.ts`, and
+guest-facing `src/lib/faqs.ts`, `src/app/terms/page.tsx` §5, and
+`src/lib/chat/chat-tree.ts`'s `info-checkin` node.
+
+A new post-generation guard, `fixEarlyLateHourlyFeeClaims` (`owner-facts.ts`, wired into
+`chat-service.ts`'s pipeline right after the DEC-042 claim guards — same "a prompt
+instruction alone is guidance, not an enforcement boundary" precedent as DEC-029/DEC-042),
+rewrites a reply that states ₱300 or ₱400 per hour as the early-check-in/late-checkout fee
+to the correct ₱200/hour statement, in the reply's own language. It's scoped to a
+sentence/bullet that also names early check-in/late checkout AND pairs the 300/400 amount
+with an hourly unit ("per hour"/"/hr"/"kada oras"/"bawat oras") — so it never touches a
+correct extra-guest-per-night statement (see Implications).
+
+### Reason
+Cedric's own words: he made a mistake about the fee — it is ₱200/hour for both properties,
+not DEC-036's per-listing split. Always still subject to availability and team
+confirmation, never a guaranteed yes.
+
+### Implications
+- `OWNER_FACT_ALLOWED_AMOUNTS` (`owner-facts.ts`) now allows **200, 300, and 400** — 200
+  because it's the published hourly fee, and 300/400 remain allowed because they are still
+  the published extra-guest-per-night fees (₱300/night Original Haven, ₱400/night Mickey,
+  charged automatically via `computeBookingQuote` — a different fee, unaffected by this
+  decision). Dropping 300/400 from that set would let the price guard strip a correct
+  extra-guest answer that has no tool call in context this turn.
+- Extra-guest fees are untouched by this decision: ₱300 per guest per night at Original
+  Haven (B34), ₱400 per guest per night at Mickey (B38) — these happen to share two of the
+  same peso figures DEC-036 used for the *hourly* fee, which is exactly why
+  `fixEarlyLateHourlyFeeClaims` is scoped to an early-check-in/late-checkout context
+  specifically, never a blind "rewrite every ₱300/₱400" sweep.
+- Check-in times (2 PM B34, 3 PM B38) and checkout (12 noon at both houses, DEC-042) are
+  untouched.
+- No migration — there was never a DB field for this rate (same as DEC-014/DEC-036).
+- DEC-036's own entry above is left as historical record (it was a real, live decision and
+  is the direct cause of this correction) — it is not rewritten as if it had always been
+  ₱200.
+
+### Supersedes
+[DEC-036](#dec-036--early-check-inlate-checkout-is-now-a-per-listing-rate-₱400hr-mickey-in-lipa-₱300hr-original-haven-in-lipa-not-a-flat-₱200hr)'s
+₱400/hour Mickey in Lipa / ₱300/hour Original Haven in Lipa split.
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`
@@ -2194,7 +2263,7 @@ is a summary only.
 | **SEO-DEC-010** | Active — Amended by SEO-DEC-029 (2026-09-27) | Direct WordPress content editing: modifying an existing published post is allowed via REST API; creating a post is always saved as a draft (`WP_ALLOW_PUBLISH=false`). |
 | **SEO-DEC-011** | Active | Standing content lens: "where to eat" → "where to stay," operationalizing SEO-DEC-005 as an ongoing weekly discipline. |
 | **SEO-DEC-012** | Active | Keyword-to-URL mapping rule: configuration-rental transactional queries map to the property/booking page; branded/franchise-adjacent terms map to the content hub, not a property page. |
-| **SEO-DEC-013** | Superseded by [DEC-036](#dec-036--early-check-inlate-checkout-is-now-a-per-listing-rate-₱400hr-mickey-in-lipa-₱300hr-original-haven-in-lipa-not-a-flat-₱200hr) (2026-11-17) | B34 check-in 2:00 PM / B38 "Mickey" check-in 3:00 PM; checkout 12:00 PM (noon) at both (still active) — the ₱200/hr early-check-in/late-checkout figure is historical only; current guest-facing copy and Haven use DEC-036's per-listing rates. |
+| **SEO-DEC-013** | Superseded by [DEC-036](#dec-036--early-check-inlate-checkout-is-now-a-per-listing-rate-₱400hr-mickey-in-lipa-₱300hr-original-haven-in-lipa-not-a-flat-₱200hr) (2026-11-17), itself superseded by [DEC-043](#dec-043--early-checkinlate-checkout-reverts-to-a-flat-₱200hour-at-both-houses-superseding-dec-036s-per-listing-₱400₱300-split) (2026-12-03) | B34 check-in 2:00 PM / B38 "Mickey" check-in 3:00 PM; checkout 12:00 PM (noon) at both (still active) — the early-check-in/late-checkout fee is a flat ₱200/hr at both houses again (DEC-043); DEC-036's ₱400hr Mickey/₱300hr Original Haven split is historical only. |
 | **SEO-DEC-014** | Active | B34 Cozy 1-Bedroom capacity corrected to 5 guests for all guest-facing content. |
 | **SEO-DEC-015** | Active | Guest-facing payment copy says "Credit/Debit Card," never "Stripe." |
 | **SEO-DEC-016** | Active | Public FAQ omits security-deposit and ID/KYC questions until a formal policy exists — states neither that a deposit is required nor that none is. |

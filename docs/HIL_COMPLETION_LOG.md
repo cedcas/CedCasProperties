@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-12-03 — Early check-in/late checkout fee reverted to a flat ₱200/hour at both houses (content/early-late-fee-200-120326)
+
+Area: Website / Haven (AI chat)
+
+Status: Built and tested on `content/early-late-fee-200-120326` (from `origin/dev` at
+`c0f82ca`, which equals production `main` after release PR #141); PR opened into `dev`.
+**No migration, no production/dev database write** — the fee is not stored in
+`propertyRules`/any DB column.
+
+### Outcome
+Cedric (Owner) corrected himself on 2026-12-03 (America/Chicago): the early check-in/late
+checkout fee is ₱200/hour at both houses (Original Haven in Lipa B34, Mickey in Lipa B38),
+not DEC-036's ₱400/hour Mickey / ₱300/hour Original Haven split — see
+[DEC-043](HIL_DECISIONS.md). Trigger: Haven quoted the DEC-036 split correctly (as
+designed) on production on 2026-12-02, which is what surfaced the Owner's mistake.
+
+- `src/lib/hourly-fee.ts` now publishes a flat 200 for every known listing
+  (`hourlyFeeRateFor` still returns `null` for an unrecognized one, never guessing 200).
+  Every call site that reads it — admin Additional Charge API/UI, Haven's
+  `get_property_details`/`check_early_late` tools, `owner-facts.ts`, `post-process.ts`'s
+  price-guard fallback, `system-prompt.ts` — picked up the new rate automatically.
+- Guest-facing copy updated: `src/lib/faqs.ts`, `src/app/terms/page.tsx` §5,
+  `src/lib/chat/chat-tree.ts`'s `info-checkin` node.
+- New post-generation guard `fixEarlyLateHourlyFeeClaims` (`src/lib/haven/owner-facts.ts`,
+  wired into `chat-service.ts`) rewrites a reply that states ₱300/₱400 per hour as THIS fee
+  to the correct ₱200/hour statement, in English or Tagalog/Batangueño — scoped so it never
+  touches a correct ₱300/₱400 extra-guest-per-night statement (unrelated, unaffected fee).
+- `OWNER_FACT_ALLOWED_AMOUNTS` now allows 200 (the new hourly rate) while keeping 300 and
+  400 allowed (still the published extra-guest-per-night fees).
+- Lint/typecheck (`tsc --noEmit`)/`npx vitest run` clean (291 files / 5,622 tests).
+
+---
+
 ## 2026-12-02 — Haven: induction cooktop only, checkout 12 noon (content/haven-induction-checkout-120226)
 
 Area: Website / Haven (AI chat)

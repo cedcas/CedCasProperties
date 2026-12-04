@@ -271,9 +271,10 @@ export const FALLBACK_FEE_TEXT = `For that fee, please ask us via Messenger (${M
  * answer to (see owner-facts.ts) — a hallucinated number for an early check-in/late
  * checkout question should fall back to restating the real rate, never to "ask us via
  * Messenger", which wrongly implies Haven doesn't know. `rate` is the specific listing's
- * hourly rate when the turn already knows which listing is being discussed (DEC-036 —
- * ₱400/hr Mickey in Lipa, ₱300/hr Original Haven in Lipa); `null` falls back to stating
- * both group rates.
+ * hourly rate when the turn already knows which listing is being discussed; since DEC-043
+ * (superseding DEC-036's ₱400/hr Mickey in Lipa / ₱300/hr Original Haven in Lipa split)
+ * every known listing resolves to the same flat ₱200/hr, so `rate` and `null` (the
+ * listing-unknown case) now produce the same wording either way.
  */
 export function buildHourlyFeeFallbackText(rate: number | null): string {
   const rateText = rate !== null ? `₱${rate}/hour` : HOURLY_FEE_RATES_DESCRIPTION;

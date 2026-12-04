@@ -11,26 +11,26 @@ import {
 } from "@/lib/hourly-fee";
 
 describe("hourly-fee", () => {
-  it("publishes ₱400/hr for Mickey in Lipa and ₱300/hr for Original Haven in Lipa", () => {
-    expect(HOURLY_FEE_RATE_MICKEY).toBe(400);
-    expect(HOURLY_FEE_RATE_ORIGINAL_HAVEN).toBe(300);
+  it("publishes a flat ₱200/hr for both Mickey in Lipa and Original Haven in Lipa (DEC-043)", () => {
+    expect(HOURLY_FEE_RATE_MICKEY).toBe(200);
+    expect(HOURLY_FEE_RATE_ORIGINAL_HAVEN).toBe(200);
   });
 
   describe("hourlyFeeRateFor", () => {
-    it("returns ₱400 for every Mickey in Lipa (B38) slug", () => {
-      expect(hourlyFeeRateFor("mickey-in-lipa--family-staycation--sleeps-7")).toBe(400);
-      expect(hourlyFeeRateFor("mickey-in-lipa--family-house--sleeps-11")).toBe(400);
-      expect(hourlyFeeRateFor("mickey-in-lipa--full-family-house--sleeps-15")).toBe(400);
-      expect(hourlyFeeRateFor({ slug: "mickey-in-lipa--family-house--sleeps-11" })).toBe(400);
+    it("returns ₱200 for every Mickey in Lipa (B38) slug", () => {
+      expect(hourlyFeeRateFor("mickey-in-lipa--family-staycation--sleeps-7")).toBe(200);
+      expect(hourlyFeeRateFor("mickey-in-lipa--family-house--sleeps-11")).toBe(200);
+      expect(hourlyFeeRateFor("mickey-in-lipa--full-family-house--sleeps-15")).toBe(200);
+      expect(hourlyFeeRateFor({ slug: "mickey-in-lipa--family-house--sleeps-11" })).toBe(200);
     });
 
-    it("returns ₱300 for both Original Haven in Lipa (B34) slugs", () => {
-      expect(hourlyFeeRateFor("cozy-1-bedroom")).toBe(300);
-      expect(hourlyFeeRateFor("spacious-2-bedroom")).toBe(300);
-      expect(hourlyFeeRateFor({ slug: "cozy-1-bedroom" })).toBe(300);
+    it("returns ₱200 for both Original Haven in Lipa (B34) slugs", () => {
+      expect(hourlyFeeRateFor("cozy-1-bedroom")).toBe(200);
+      expect(hourlyFeeRateFor("spacious-2-bedroom")).toBe(200);
+      expect(hourlyFeeRateFor({ slug: "cozy-1-bedroom" })).toBe(200);
     });
 
-    it("never falls back to the old ₱200 rate for an unrecognized or missing listing", () => {
+    it("never silently defaults an unrecognized or missing listing to 200", () => {
       expect(hourlyFeeRateFor("some-future-listing")).toBeNull();
       expect(hourlyFeeRateFor(undefined)).toBeNull();
       expect(hourlyFeeRateFor(null)).toBeNull();
@@ -40,16 +40,16 @@ describe("hourly-fee", () => {
   });
 
   describe("hourlyFeeLabelFor", () => {
-    it("states the specific listing's rate when known", () => {
-      expect(hourlyFeeLabelFor("mickey-in-lipa--family-house--sleeps-11")).toBe("₱400/hour");
-      expect(hourlyFeeLabelFor("cozy-1-bedroom")).toBe("₱300/hour");
+    it("states ₱200/hour for any known listing", () => {
+      expect(hourlyFeeLabelFor("mickey-in-lipa--family-house--sleeps-11")).toBe("₱200/hour");
+      expect(hourlyFeeLabelFor("cozy-1-bedroom")).toBe("₱200/hour");
     });
 
-    it("states both group rates, never a flat default, when the listing is unknown", () => {
+    it("states the same flat ₱200/hour description when the listing is unknown — never the old per-listing split", () => {
       expect(hourlyFeeLabelFor(undefined)).toBe(HOURLY_FEE_RATES_DESCRIPTION);
-      expect(HOURLY_FEE_RATES_DESCRIPTION).toContain("₱400/hour");
-      expect(HOURLY_FEE_RATES_DESCRIPTION).toContain("₱300/hour");
-      expect(HOURLY_FEE_RATES_DESCRIPTION).not.toContain("₱200");
+      expect(HOURLY_FEE_RATES_DESCRIPTION).toContain("₱200/hour");
+      expect(HOURLY_FEE_RATES_DESCRIPTION).not.toContain("₱400");
+      expect(HOURLY_FEE_RATES_DESCRIPTION).not.toContain("₱300");
     });
   });
 
@@ -73,11 +73,11 @@ describe("hourly-fee", () => {
   });
 
   it("builds a description that includes the type, hours, and the given rate", () => {
-    expect(buildHourlyFeeDescription("early_checkin", 3, 400)).toBe(
-      "Early Check-In — 3 hours (₱400/hr)"
+    expect(buildHourlyFeeDescription("early_checkin", 3, 200)).toBe(
+      "Early Check-In — 3 hours (₱200/hr)"
     );
-    expect(buildHourlyFeeDescription("late_checkout", 1, 300)).toBe(
-      "Late Checkout — 1 hour (₱300/hr)"
+    expect(buildHourlyFeeDescription("late_checkout", 1, 200)).toBe(
+      "Late Checkout — 1 hour (₱200/hr)"
     );
   });
 });

@@ -16,6 +16,7 @@ import {
   fixGasStoveClaims,
   fixCheckoutElevenAmClaims,
   fixB34CheckIn3pmClaims,
+  fixEarlyLateHourlyFeeClaims,
 } from "../owner-facts";
 import { MESSENGER_HREF, type ToolExchange } from "../post-process";
 
@@ -33,11 +34,12 @@ describe("buildOwnerFactsPrompt", () => {
     expect(prompt).toMatch(/no down payment\/deposit/i);
   });
 
-  it("states the per-listing early check-in/late checkout rates (DEC-036), subject to availability", () => {
-    expect(prompt).toContain("₱400 per hour");
-    expect(prompt).toContain("₱300 per hour");
-    expect(prompt).not.toContain("₱200 per hour");
+  it("states the flat early check-in/late checkout rate at both houses (DEC-043), subject to availability", () => {
+    expect(prompt).toContain("₱200 per hour");
+    expect(prompt).not.toContain("₱400 per hour");
+    expect(prompt).not.toContain("₱300 per hour");
     expect(prompt).toMatch(/subject to availability/i);
+    expect(prompt).toMatch(/DEC-043/);
   });
 
   it("states quiet hours and the general house rules", () => {
@@ -118,13 +120,13 @@ describe("buildOwnerFactsPrompt", () => {
 });
 
 describe("OWNER_FACT_ALLOWED_AMOUNTS", () => {
-  it("allows both published early check-in/late checkout rates through the price guard", () => {
-    expect(OWNER_FACT_ALLOWED_AMOUNTS.has(400)).toBe(true);
-    expect(OWNER_FACT_ALLOWED_AMOUNTS.has(300)).toBe(true);
+  it("allows the published flat early check-in/late checkout rate (DEC-043)", () => {
+    expect(OWNER_FACT_ALLOWED_AMOUNTS.has(200)).toBe(true);
   });
 
-  it("no longer allows the old flat ₱200/hour rate (DEC-036 superseded it)", () => {
-    expect(OWNER_FACT_ALLOWED_AMOUNTS.has(200)).toBe(false);
+  it("still allows 300/400 — the published extra-guest-per-night fees, unrelated to and unaffected by DEC-043", () => {
+    expect(OWNER_FACT_ALLOWED_AMOUNTS.has(400)).toBe(true);
+    expect(OWNER_FACT_ALLOWED_AMOUNTS.has(300)).toBe(true);
   });
 });
 
@@ -504,5 +506,65 @@ describe("fixB34CheckIn3pmClaims", () => {
   it("leaves a correct B34 2 PM check-in reply untouched", () => {
     const input = "Check-in at the Spacious 2BR is 2:00 PM.";
     expect(fixB34CheckIn3pmClaims(input, "en", "")).toBe(input);
+  });
+});
+
+describe("fixEarlyLateHourlyFeeClaims (Cedric, 2026-12-03, DEC-043)", () => {
+  it("replaces an English ₱400/hour early-check-in claim with the flat ₱200/hour fact", () => {
+    const result = fixEarlyLateHourlyFeeClaims(
+      "Early check-in is ₱400/hour, subject to confirmation.",
+      "en",
+      "How much for early check-in?"
+    );
+    expect(result).not.toMatch(/₱400/);
+    expect(result).toBe(
+      "Early check-in and late checkout are ₱200 per hour at both houses, subject to availability and confirmation with the team."
+    );
+  });
+
+  it("replaces an English ₱300/hour late-checkout claim with the flat ₱200/hour fact", () => {
+    const result = fixEarlyLateHourlyFeeClaims(
+      "Late checkout is ₱300 per hour for Original Haven.",
+      "en",
+      "How much for late checkout?"
+    );
+    expect(result).not.toMatch(/₱300/);
+    expect(result).toContain("₱200 per hour at both houses");
+  });
+
+  it("replaces a Tagalog ₱400 kada oras early-check-in claim with the flat ₱200 fact", () => {
+    const result = fixEarlyLateHourlyFeeClaims(
+      "Ang early check-in ay ₱400 kada oras sa Mickey.",
+      "tl",
+      "Magkano ang early check-in?"
+    );
+    expect(result).not.toMatch(/₱400/);
+    expect(result).toContain("₱200 kada oras");
+  });
+
+  it("returns the Batangueño-flavored sentence for lang 'btg'", () => {
+    const result = fixEarlyLateHourlyFeeClaims(
+      "Ang late checkout ay 300 pesos kada oras.",
+      "btg",
+      "Magkano ang late checkout?"
+    );
+    expect(result).toContain("Ala eh, ₱200 kada oras");
+  });
+
+  it("leaves a correct ₱200/hour early/late statement untouched", () => {
+    const input = "Early check-in and late checkout are ₱200 per hour at both houses, subject to availability and confirmation with the team.";
+    expect(fixEarlyLateHourlyFeeClaims(input, "en", "")).toBe(input);
+  });
+
+  it("never rewrites a ₱300/₱400 extra-guest-per-night statement", () => {
+    const input300 = "There's an extra guest fee of ₱300 per guest per night at Original Haven.";
+    expect(fixEarlyLateHourlyFeeClaims(input300, "en", "")).toBe(input300);
+    const input400 = "There's an extra guest fee of ₱400 per guest per night at Mickey.";
+    expect(fixEarlyLateHourlyFeeClaims(input400, "en", "")).toBe(input400);
+  });
+
+  it("leaves a reply with no 300/400 hourly-fee claim untouched", () => {
+    const input = "Check-in is 2:00 PM and checkout is 12 noon.";
+    expect(fixEarlyLateHourlyFeeClaims(input, "en", "")).toBe(input);
   });
 });
