@@ -38,8 +38,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    // The hourly rate depends on which listing the booking is for (DEC-036) — never a
-    // flat default — so it's resolved from the booking's own property.
+    // Flat ₱200/hour at every known listing (DEC-043, superseding DEC-036's per-listing
+    // split) — still resolved from the booking's own property rather than hardcoded, so an
+    // unrecognized listing is rejected below instead of silently guessing a number.
     const rate = hourlyFeeRateFor(booking.property.slug);
     if (rate === null) {
       return NextResponse.json({ error: "This listing has no published hourly rate" }, { status: 400 });

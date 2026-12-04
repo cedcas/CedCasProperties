@@ -20,8 +20,18 @@ export const MAX_TOTAL_CAPACITY = 24;
  * Amounts the price guard (`post-process.ts`'s `enforcePriceClaims`) allows even when no
  * tool call happened to return them this turn — figures the Owner has confirmed are fixed,
  * published facts rather than something that could vary per property or stay.
+ *
+ * `HOURLY_FEE_RATE_MICKEY`/`HOURLY_FEE_RATE_ORIGINAL_HAVEN` are both 200 since DEC-043 (the
+ * flat early check-in/late checkout rate for both houses) — 300 and 400 are listed here
+ * explicitly in their own right because they are STILL the published extra-guest-per-night
+ * fees (₱300/night Original Haven, ₱400/night Mickey — unrelated to the hourly fee, and
+ * unaffected by DEC-043). Dropping either would let this guard strip a correct extra-guest
+ * answer that has no tool call in context this turn. Whether a reply stating 300/400
+ * actually means the hourly fee or the extra-guest fee is handled separately by
+ * `fixEarlyLateHourlyFeeClaims` below, which is scoped to an early check-in/late checkout
+ * context specifically.
  */
-export const OWNER_FACT_ALLOWED_AMOUNTS: Set<number> = new Set([HOURLY_FEE_RATE_MICKEY, HOURLY_FEE_RATE_ORIGINAL_HAVEN]);
+export const OWNER_FACT_ALLOWED_AMOUNTS: Set<number> = new Set([HOURLY_FEE_RATE_MICKEY, HOURLY_FEE_RATE_ORIGINAL_HAVEN, 300, 400]);
 
 export function buildOwnerFactsPrompt(): string {
   return [
@@ -30,7 +40,7 @@ export function buildOwnerFactsPrompt(): string {
     `- Capacity: the largest bookable combination, across both houses on the same dates, is ${MAX_TOTAL_CAPACITY} guests, and that count includes adults. For a group of ${MAX_TOTAL_CAPACITY} or more, or any question about squeezing in extra people, extra beds/mattresses beyond a listing's stated capacity, or whether kids/babies count toward the cap, do NOT promise flexibility — say the team will confirm directly and point to Messenger (${MESSENGER_HREF}).`,
     "- There is no documented age policy for babies or kids — never claim they don't count toward capacity or stay free. Say the team will confirm via Messenger instead.",
     "- Payment: full payment is due at the time of booking. There is no half payment and no down payment/deposit to reserve dates — the guest's full total is charged/paid up front via GCash, BPI InstaPay, or card, per the site's own payment methods.",
-    `- Early check-in / late checkout: ₱${HOURLY_FEE_RATE_MICKEY} per hour for the Mickey in Lipa listings, ₱${HOURLY_FEE_RATE_ORIGINAL_HAVEN} per hour for the Original Haven in Lipa listings (Cozy 1-Bedroom, Spacious 2-Bedroom) — the rate differs by listing, always subject to availability and confirmation with the team (never a guaranteed yes). State the rate for the listing the guest is asking about once it's known; if no listing is named yet, state both rates. Use the property's own standard check-in/check-out time when you have it from a tool result.`,
+    `- (Cedric, 2026-12-03, DEC-043, superseding DEC-036) Early check-in / late checkout is ₱${HOURLY_FEE_RATE_MICKEY} per hour at BOTH houses — Mickey in Lipa and Original Haven in Lipa (Cozy 1-Bedroom, Spacious 2-Bedroom) pay the same flat rate, never a different number for either group. Always subject to availability and confirmation with the team (never a guaranteed yes). Use the property's own standard check-in/check-out time when you have it from a tool result. This is a different fee from the extra-guest-per-night charge (₱300/night Original Haven, ₱400/night Mickey) — never confuse the two.`,
     "- Quiet hours are 10:00 PM to 8:00 AM at every listing — the same house rule everywhere, so answer it directly without asking which house. Other rules that are the same everywhere: no pets, no smoking inside, no parties/events without host approval. When a rule genuinely differs by house (e.g. check-in time), say so and name the difference instead of asking which house first.",
     "- Karaoke/videoke/pool/grill and other specific equipment: call find_amenity with the item — it searches every property's amenities/amenityDetails for you, so never ask the guest which house first. Marketing phrases like \"a karaoke-and-lechon dinner\" describe an experience, not confirmed equipment — never infer equipment from that kind of copy, even when find_amenity comes up empty. If find_amenity finds it, say which propert(y/ies) have it. If it finds nothing anywhere, say it's not listed in our amenities and the team will confirm via Messenger, and remind the guest quiet hours still apply.",
     `- (Cedric, 2026-10-15; amended same day) Our Welcome Book's restaurants and things-to-do lists apply to EVERY public listing, including the Mickey in Lipa (B38) houses — use \`get_property_details\`'s \`welcomeBook\` field or call \`get_local_guide\` for ANY property, and say these are "from our Welcome Book". Combine them with that property's own \`neighborhoodPlaces\` tool data when present, and never look up or invent a named restaurant/place online or from general knowledge for ANY property. The Welcome Book's HOUSE RULES, HOW-TOs, and CHECK-OUT STEPS stay scoped ONLY to the two B34 listings (\`cozy-1-bedroom\`, \`spacious-2-bedroom\`) — NEVER generalize those three to a Mickey in Lipa (B38) listing or any other property; for a B38 listing, point the guest to the printed "Welcome Book" inside that house for those. Fixed facts you may state directly for any property: there's an Alfamart right outside the subdivision, plus minimarts around the property. For anything the Welcome Book doesn't cover, offer the Messenger handoff (${MESSENGER_HREF}).`,
@@ -189,6 +199,48 @@ const B34_CHECKIN_2PM_SENTENCE: Record<SafeLangKey, string> = {
 
 export function fixB34CheckIn3pmClaims(text: string, lang: HavenLang, guestMessages: string): string {
   return replaceMatchingSentences(text, B34_CHECKIN_3PM_CLAIM_RE, pickSafeLangSentence(B34_CHECKIN_2PM_SENTENCE, lang, guestMessages));
+}
+
+// ── Early check-in/late checkout ₱300/₱400 hourly-fee claim guard (Cedric, 2026-12-03, DEC-043) ──
+
+/**
+ * Owner correction (Cedric, 2026-12-03, DEC-043): the early check-in/late checkout hourly
+ * fee is a flat ₱200/hour at both houses, superseding DEC-036's ₱400/hour Mickey in Lipa /
+ * ₱300/hour Original Haven in Lipa split. A reply that still states ₱300 or ₱400 per hour
+ * as THIS fee — a stale/hallucinated DEC-036 number — must be corrected; a prompt
+ * instruction alone is guidance, not an enforcement boundary (DEC-029's precedent).
+ * Deliberately scoped to a sentence/bullet that ALSO names early check-in/late checkout —
+ * never rewrites a ₱300/₱400 extra-guest-PER-NIGHT fee statement (still correct and
+ * unrelated, see `OWNER_FACT_ALLOWED_AMOUNTS` above), since the claim regex below only
+ * matches a 300/400 amount paired with an HOURLY unit ("per hour"/"/hr"/"kada oras"/"bawat
+ * oras"), which an extra-guest-per-night statement never uses.
+ */
+const EARLY_LATE_LABEL_SOURCE =
+  String.raw`early\s*check-?in|late\s*check-?out|maagang\s+check-?in|huling\s+check-?out|late\s*(?:na\s+)?check-?out`;
+
+const RATE_300_OR_400_SOURCE = String.raw`(?:₱|PHP\s?|P(?=\d))?\s?\b(?:300|400)\b(?:\.00)?(?:\s*pesos?)?`;
+const HOURLY_UNIT_SOURCE =
+  String.raw`\/\s*(?:hour|hr)\b|\bper\s+(?:hour|hr)\b|\ban\s+hour\b|\bkada\s+oras\b|\bbawat\s+oras\b|\bper\s+oras\b`;
+const HOURLY_300_400_CLAIM_SOURCE =
+  `(?:${RATE_300_OR_400_SOURCE})[\\s\\S]{0,15}(?:${HOURLY_UNIT_SOURCE})|(?:${HOURLY_UNIT_SOURCE})[\\s\\S]{0,15}(?:${RATE_300_OR_400_SOURCE})`;
+
+const EARLY_LATE_300_400_CLAIM_RE = new RegExp(
+  `(?=[\\s\\S]*\\b(?:${EARLY_LATE_LABEL_SOURCE})\\b)(?=[\\s\\S]*(?:${HOURLY_300_400_CLAIM_SOURCE}))`,
+  "i"
+);
+
+const EARLY_LATE_200_SENTENCE: Record<SafeLangKey, string> = {
+  en: "Early check-in and late checkout are ₱200 per hour at both houses, subject to availability and confirmation with the team.",
+  tl: "₱200 kada oras ang early check-in at late checkout sa parehong bahay, subject sa availability at confirmation ng team.",
+  btg: "Ala eh, ₱200 kada oras ang early check-in at late checkout sa parehong bahay, subject sa availability at confirmation ng team.",
+};
+
+export function fixEarlyLateHourlyFeeClaims(text: string, lang: HavenLang, guestMessages: string): string {
+  return replaceMatchingSentences(
+    text,
+    EARLY_LATE_300_400_CLAIM_RE,
+    pickSafeLangSentence(EARLY_LATE_200_SENTENCE, lang, guestMessages)
+  );
 }
 
 /** Tidies the whitespace a dropped sentence/bullet line leaves behind. */
