@@ -64,12 +64,12 @@ export type PropertySeoContent = {
 export const TWO_BR: PropertySeoContent = {
   slug: "spacious-2-bedroom",
   seoTitle:
-    "Spacious 2BR Vacation Rental in Lipa City, Batangas — Sleeps 9 | Haven in Lipa",
+    "Spacious 2BR Vacation Rental in Lipa City, Batangas — Sleeps 10 | Haven in Lipa",
   seoDescription:
-    "Family-friendly 2-bedroom vacation rental in Lipa City. Sleeps 9, full kitchen, fast WiFi, parking. ₱2,800/night. Book direct and save 15–20%.",
-  tagline: "For barkadas and two families — up to 9",
+    "Family-friendly 2-bedroom vacation rental in Lipa City. Sleeps 10, full kitchen, fast WiFi, parking. ₱2,800/night. Book direct and save 15–20%.",
+  tagline: "For barkadas and two families — up to 10",
   heroSummary:
-    "A two-bedroom vacation rental in a quiet gated village in Lipa City, Batangas — built for families, barkadas, and group trips. Sleeps up to 9 across two private bedrooms, a full kitchen for cooking real meals, fast WiFi, Netflix, and parking inside the village. From ₱2,800 per night. Twenty-one verified guest reviews and counting. One hour from Manila via SLEX/STAR Tollway.",
+    "A two-bedroom vacation rental in a quiet gated village in Lipa City, Batangas — built for families, barkadas, and group trips. Sleeps up to 10 across two private bedrooms and a living-room daybed, a full kitchen for cooking real meals, fast WiFi, Netflix, and parking inside the village. From ₱2,800 per night. Twenty-one verified guest reviews and counting. One hour from Manila via SLEX/STAR Tollway.",
   description:
     "This isn't a hotel suite and it isn't a generic short-term rental. It's a real two-bedroom unit in a quiet residential village — the kind of place a Manila family rents for a weekend, leaves with everyone in a better mood, and books again.\n\nTwo private bedrooms mean parents and kids (or two couples on a barkada trip) get real sleep. The full kitchen means breakfast happens on your schedule and you don't burn ₱2,000 every morning at a hotel restaurant. The fiber WiFi, 500+ Mbps, means everyone streams Netflix on different devices without the buffering arguments. Parking is in a garage that fits a full-size SUV.\n\nLipa City sits at about 300 meters elevation — cool air, quiet streets, real food. SM City Lipa is about 20 minutes away by car and Casa Marikit about 30, depending on traffic. Most guests don't go back to Manila on Sunday wishing they had a third night. They just rebook for the next month.",
   bestForSegments: [
@@ -81,8 +81,8 @@ export const TWO_BR: PropertySeoContent = {
         "https://blog.haveninlipa.com/family-staycation-lipa-city-batangas/",
     },
     {
-      title: "Barkada trips, 6 to 9 people",
-      body: "Sleeping nine in this unit is comfortable, not crammed. The configuration handles a group split across the two bedrooms plus the living room (sofa bed). Cook breakfast as a team, drive to Taal Heritage Town for the afternoon, regroup at the unit for a karaoke-and-lechon dinner. The kitchen has the cookware to actually pull this off.",
+      title: "Barkada trips, 6 to 10 people",
+      body: "Sleeping ten in this unit is comfortable, not crammed. The group splits across the two bedrooms plus the living room's IKEA daybed (sleeps 3). Cook breakfast as a team, drive to Taal Heritage Town for the afternoon, regroup at the unit for a karaoke-and-lechon dinner. The kitchen has the cookware to actually pull this off.",
       internalLinkLabel: "Taal Volcano day trip guide",
       internalLinkUrl:
         "https://blog.haveninlipa.com/taal-volcano-day-trip-from-lipa-city-2026-updated-guide/",
@@ -94,13 +94,14 @@ export const TWO_BR: PropertySeoContent = {
   ],
   amenityDetails: [
     {
-      section: "Bedrooms (sleeps 9)",
+      section: "Bedrooms (sleeps 10)",
       items: [
-        "Master bedroom — queen bed, blackout curtains, AC, ample closet space",
-        "Second bedroom — double bed plus a single bed (or bunk configuration depending on dates), AC, closet",
-        "Living room — fold-out sofa bed for additional guests",
+        "Master bedroom — queen bed plus a floor mattress (sleeps 3), blackout curtains, AC, ample closet space",
+        "Second bedroom — bunk bed plus a floor mattress (sleeps 4), AC, closet",
+        "Living room — IKEA daybed (sleeps 3)",
         "All linens, pillows, blankets provided fresh per stay",
         "Bedside lamps and outlets for phone charging on both sides of each bed",
+        "All beds, mattresses and furniture are from IKEA",
       ],
     },
     {
@@ -111,7 +112,7 @@ export const TWO_BR: PropertySeoContent = {
         "Refrigerator with freezer",
         "Microwave, electric kettle, rice cooker, drip coffee maker",
         "Pots, pans, cooking utensils, knives, chopping board",
-        "Plates, glasses, mugs, cutlery for 9",
+        "Plates, glasses, mugs, cutlery for 10",
         "Dish soap, sponge, dish rack",
         "Dining table that seats 6 (additional folding chairs available)",
       ],
@@ -184,7 +185,7 @@ export const TWO_BR: PropertySeoContent = {
   housePolicies: {
     checkInTime: "2:00 PM onwards",
     checkOutTime: "12:00 PM (noon)",
-    maxGuests: 9,
+    maxGuests: 10,
     smoking: "No smoking inside the unit — designated outdoor smoking area",
     parties: "No parties or events — this is a residential village, not an event venue",
     pets: "No pets allowed at this time",
@@ -208,7 +209,7 @@ export const TWO_BR: PropertySeoContent = {
     {
       question: "How many guests can sleep here comfortably?",
       answer:
-        "Nine guests fit comfortably across the two bedrooms plus the sofa bed. We strictly cap at 9 — beyond that the unit is uncomfortable and we won't accept the booking.",
+        "Ten guests fit comfortably: the master (queen + floor mattress, 3), the bunk room (bunk bed + floor mattress, 4) and the IKEA daybed in the living room (3). We strictly cap at 10.",
     },
     {
       question: "Is parking safe?",
@@ -260,10 +261,10 @@ export const ONE_BR: PropertySeoContent = {
   seoTitle:
     "Cozy 1BR Vacation Rental in Lipa City, Batangas — Fiber WiFi at 500+ Mbps | Haven in Lipa",
   seoDescription:
-    "Cozy 1-bedroom vacation rental in Lipa City. Sleeps 5, full kitchen, fiber WiFi at 500+ Mbps, Netflix, solar power. ₱1,500/night. Book direct, save 15–20%.",
-  tagline: "For couples and remote workers — sleeps 5",
+    "Cozy 1-bedroom vacation rental in Lipa City. Sleeps 6, full kitchen, fiber WiFi at 500+ Mbps, Netflix, solar power. ₱1,500/night. Book direct, save 15–20%.",
+  tagline: "For couples and remote workers — sleeps 6",
   heroSummary:
-    "A one-bedroom vacation rental in a quiet gated village in Lipa City, Batangas — designed for couples, solo digital nomads, and small group stays. Sleeps up to 5, full kitchen, fiber WiFi at 500+ Mbps (speed-tested), Netflix Premium, solar-powered backup, and parking inside the village. From ₱1,500 per night. Thirty-two verified guest reviews. One hour from Manila via SLEX/STAR Tollway.",
+    "A one-bedroom vacation rental in a quiet gated village in Lipa City, Batangas — designed for couples, solo digital nomads, and small group stays. Sleeps up to 6, full kitchen, fiber WiFi at 500+ Mbps (speed-tested), Netflix Premium, solar-powered backup, and parking inside the village. From ₱1,500 per night. Thirty-two verified guest reviews. One hour from Manila via SLEX/STAR Tollway.",
   description:
     "This is the unit guests rebook. Couples on weekend getaways, remote workers logging Manila hours from a quieter address, single travelers who want a real apartment instead of a hotel room. The 1BR has a way of getting under people's skin — they come for one weekend and start asking about monthly rates.\n\nThe bedroom is genuinely restful. The kitchen is fully equipped, not symbolic. The WiFi runs at 500+ Mbps tested speeds, and during brownouts the solar backup keeps essentials running. The village is gated, quiet by 9 PM, and about 20 minutes by car from SM Lipa for groceries.\n\nIt's not a luxury suite. It's a comfortable, well-equipped private home. That turns out to be exactly what most people actually want.",
   bestForSegments: [
@@ -282,28 +283,28 @@ export const ONE_BR: PropertySeoContent = {
         "https://blog.haveninlipa.com/work-from-lipa-the-affordable-remote-work-staycation-near-manila/",
     },
     {
-      title: "Small groups (up to 5)",
-      body: "Three friends on a long weekend, a small family with one or two kids, a couple plus parents visiting from the province. The unit sleeps 5 across the bedroom (queen bed) and the living room (sofa bed and an extra single bed). For groups of 6+, the 2BR is the better fit.",
+      title: "Small groups (up to 6)",
+      body: "Three friends on a long weekend, a small family with one or two kids, a couple plus parents visiting from the province. The unit sleeps 6: the loft bedroom (queen bed + floor mattress, sleeps 3) and the living room's IKEA daybed (sleeps 3). For groups of 7+, the 2BR is the better fit.",
       internalLinkLabel: "See the Spacious 2BR",
       internalLinkUrl: "/properties/spacious-2-bedroom",
     },
   ],
   amenityDetails: [
     {
-      section: "Bedroom (sleeps 2 in primary bed)",
+      section: "Loft bedroom (sleeps 3)",
       items: [
-        "Queen-size bed, freshly made per stay",
+        "Queen-size bed plus a floor mattress, freshly made per stay",
         "Blackout curtains for late sleepers and shift workers",
         "AC, fan",
         "Bedside lamps and outlets on both sides",
         "Closet with hangers",
+        "All beds, mattresses and furniture are from IKEA",
       ],
     },
     {
       section: "Living + sleeping area extension (additional 3 guests)",
       items: [
-        "Sofa bed (sleeps 2 comfortably)",
-        "Single roll-out bed available on request (sleeps 1 more)",
+        "IKEA daybed (sleeps 3)",
         "Coffee table, smart TV with Netflix Premium",
         "Floor space for yoga mat or kid play",
       ],
@@ -315,7 +316,7 @@ export const ONE_BR: PropertySeoContent = {
         "Refrigerator with freezer",
         "Microwave, electric kettle, drip coffee maker, rice cooker",
         "Pots, pans, knives, chopping board, cooking utensils",
-        "Plates, glasses, mugs, cutlery for 5",
+        "Plates, glasses, mugs, cutlery for 6",
         "Dish soap, sponge, dish rack",
         "Compact dining table (seats 4)",
       ],
@@ -383,7 +384,7 @@ export const ONE_BR: PropertySeoContent = {
   housePolicies: {
     checkInTime: "2:00 PM onwards",
     checkOutTime: "12:00 PM (noon)",
-    maxGuests: 5,
+    maxGuests: 6,
     smoking: "No smoking inside the unit — outdoor smoking only",
     parties: "No parties or events — residential village",
     pets: "No pets allowed at this time",
@@ -428,7 +429,7 @@ export const ONE_BR: PropertySeoContent = {
     {
       question: "Can two couples share the unit?",
       answer:
-        "The unit can sleep four (queen bed + sofa bed) plus a fifth on a roll-out. Two couples is workable for a short stay, but most couples prefer the privacy of separate rooms — for that, the 2BR is the better fit.",
+        "Yes — the unit sleeps six: the queen bed and floor mattress in the loft bedroom (3) plus the IKEA daybed in the living room (3). Two couples is workable for a short stay, but most couples prefer the privacy of separate rooms — for that, the 2BR is the better fit.",
     },
     {
       question: "Can I do a long stay (1 week+ or 1 month+)?",

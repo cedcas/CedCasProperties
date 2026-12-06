@@ -24,12 +24,12 @@ export const faqs: Faq[] = [
   // ── Choosing a Property ──────────────────────────────────────────────
   {
     q: "What's the difference between your two properties?",
-    a: "Haven in Lipa has two separate houses inside the same gated Bella Vita subdivision in Lipa City — about a two-minute walk apart. B34 is our original property with two configurations: a Cozy 1-Bedroom (sleeps up to 5) and a Spacious 2-Bedroom (sleeps up to 9). B38, \"Mickey in Lipa,\" is a Mickey-themed house with three configurations depending on how many rooms you need: Sleeps 7, Sleeps 11, or the Full House (sleeps up to 15). Each house takes one booking at a time, so if you need to compare, see \"Which unit should I book for my group size?\" below.",
+    a: "Haven in Lipa has two separate houses inside the same gated Bella Vita subdivision in Lipa City — about a two-minute walk apart. B34 is our original property with two configurations: a Cozy 1-Bedroom (sleeps up to 6) and a Spacious 2-Bedroom (sleeps up to 10). B38, \"Mickey in Lipa,\" is a Mickey-themed house with three configurations depending on how many rooms you need: Sleeps 7, Sleeps 11, or the Full House (sleeps up to 15). Each house takes one booking at a time, so if you need to compare, see \"Which unit should I book for my group size?\" below.",
     links: [{ phrase: "two separate houses", href: "/#properties" }],
   },
   {
     q: "How many guests can each unit accommodate?",
-    a: "The Cozy 1-Bedroom (B34) sleeps up to 5, the Spacious 2-Bedroom (B34) sleeps up to 9, Mickey in Lipa Sleeps 7 (B38) sleeps up to 7, Mickey in Lipa Sleeps 11 (B38) sleeps up to 11, and the Mickey in Lipa Full House (B38) sleeps up to 15. These caps are strictly enforced for safety. B34 and B38 are two separate houses, so capacities don't combine within a house — but you can book both houses on the same dates for a larger group, up to 24 guests total across both.",
+    a: "The Cozy 1-Bedroom (B34) sleeps up to 6, the Spacious 2-Bedroom (B34) sleeps up to 10, Mickey in Lipa Sleeps 7 (B38) sleeps up to 7, Mickey in Lipa Sleeps 11 (B38) sleeps up to 11, and the Mickey in Lipa Full House (B38) sleeps up to 15. These caps are strictly enforced for safety. B34 and B38 are two separate houses, so capacities don't combine within a house — but you can book both houses on the same dates for a larger group, up to 24 guests total across both.",
     links: [
       { phrase: "Cozy 1-Bedroom (B34)", href: "/properties/cozy-1-bedroom#book" },
       { phrase: "Spacious 2-Bedroom (B34)", href: "/properties/spacious-2-bedroom#book" },
@@ -40,7 +40,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "Which unit should I book for my group size?",
-    a: "For 1–2 guests or a couple or solo traveler, choose the Cozy 1-Bedroom. For a family or barkada trip of up to 9, choose the Spacious 2-Bedroom. For a small group of up to 7, choose Mickey Sleeps 7. For a medium group or two-generation family of up to 11, choose Mickey Sleeps 11. For a big group — reunion, birthday, or barkada weekend — of up to 15, choose the Mickey Full House. Still not sure, or need both houses at once? Message us and we'll help you figure out the best fit.",
+    a: "For 1–2 guests or a couple or solo traveler, choose the Cozy 1-Bedroom. For a family or barkada trip of up to 10, choose the Spacious 2-Bedroom. For a small group of up to 7, choose Mickey Sleeps 7. For a medium group or two-generation family of up to 11, choose Mickey Sleeps 11. For a big group — reunion, birthday, or barkada weekend — of up to 15, choose the Mickey Full House. Still not sure, or need both houses at once? Message us and we'll help you figure out the best fit.",
     links: [{ phrase: "Message us", href: "/#contact" }],
   },
   {

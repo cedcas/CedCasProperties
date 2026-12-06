@@ -21,14 +21,25 @@ export type PropertyDisplay = {
   bestFor: string;
 };
 
+// B34 capacity fix (2026-12-06): mirrors each slug's current Property.maxGuests
+// (admin-managed DB field, already corrected) so the "sleeps N"/"up to N" number
+// in `bestFor` is built from one place instead of being retyped into a literal
+// sentence — the drift that produced the stale "sleeps 5"/"up to 9" wording this
+// fix corrects. This module stays Prisma-free (DEC-012/017), so it's a local
+// constant, not a live query; keep it in sync with Property.maxGuests by hand.
+const B34_MAX_GUESTS: Record<string, number> = {
+  "cozy-1-bedroom": 6,
+  "spacious-2-bedroom": 10,
+};
+
 export const CANONICAL_PROPERTY_DISPLAY: Record<string, PropertyDisplay> = {
   "cozy-1-bedroom": {
     name: "Cozy 1BR Haven",
-    bestFor: "For couples and remote workers — sleeps 5",
+    bestFor: `For couples and remote workers — sleeps ${B34_MAX_GUESTS["cozy-1-bedroom"]}`,
   },
   "spacious-2-bedroom": {
     name: "Spacious 2BR Getaway",
-    bestFor: "For barkadas and two families — up to 9",
+    bestFor: `For barkadas and two families — up to ${B34_MAX_GUESTS["spacious-2-bedroom"]}`,
   },
   "mickey-in-lipa--family-staycation--sleeps-7": {
     name: "Mickey in Lipa — Family Staycation",

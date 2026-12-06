@@ -122,11 +122,20 @@ describe("planTaglineFix", () => {
   it("rewrites every known current/previous tagline variant to the exact bestFor line", () => {
     expect(planTaglineFix("cozy-1-bedroom", "Solar Power • Netflix • Wi-Fi • 5 Pax")).toEqual({
       old: "Solar Power • Netflix • Wi-Fi • 5 Pax",
-      new: "For couples and remote workers — sleeps 5",
+      new: "For couples and remote workers — sleeps 6",
     });
     expect(planTaglineFix("spacious-2-bedroom", "Netflix • Wi-Fi • 9 Pax • Parking")).toEqual({
       old: "Netflix • Wi-Fi • 9 Pax • Parking",
-      new: "For barkadas and two families — up to 9",
+      new: "For barkadas and two families — up to 10",
+    });
+    // the already-written (now superseded by the B34 capacity fix) production value
+    expect(planTaglineFix("cozy-1-bedroom", "For couples and remote workers — sleeps 5")).toEqual({
+      old: "For couples and remote workers — sleeps 5",
+      new: "For couples and remote workers — sleeps 6",
+    });
+    expect(planTaglineFix("spacious-2-bedroom", "For barkadas and two families — up to 9")).toEqual({
+      old: "For barkadas and two families — up to 9",
+      new: "For barkadas and two families — up to 10",
     });
     expect(
       planTaglineFix("mickey-in-lipa--family-staycation--sleeps-7", "Mickey-Themed • Fiber up to 520 Mbps • Sleeps 7 • Garage")
@@ -161,7 +170,7 @@ describe("planTaglineFix", () => {
   });
 
   it("returns null once already fixed (idempotent)", () => {
-    expect(planTaglineFix("cozy-1-bedroom", "For couples and remote workers — sleeps 5")).toBeNull();
+    expect(planTaglineFix("cozy-1-bedroom", "For couples and remote workers — sleeps 6")).toBeNull();
   });
 
   it("aborts on a tagline that isn't the target and isn't a known current/previous variant", () => {
@@ -239,7 +248,7 @@ describe("planListingPresentationFixes", () => {
     const taglineChanges = plan.changes.filter((c) => c.field === "tagline");
     expect(taglineChanges).toHaveLength(5);
     expect(taglineChanges.find((c) => c.slug === "cozy-1-bedroom")!.after).toBe(
-      "For couples and remote workers — sleeps 5"
+      "For couples and remote workers — sleeps 6"
     );
     expect(taglineChanges.find((c) => c.slug === "mickey-in-lipa--family-staycation--sleeps-7")!.after).toBe(
       "For families with kids — up to 7"
@@ -286,7 +295,7 @@ describe("planListingPresentationFixes", () => {
     const rows = freshRows();
     const cozy = rows.find((r) => r.slug === "cozy-1-bedroom")!;
     cozy.name = "Cozy 1BR Haven";
-    cozy.tagline = "For couples and remote workers — sleeps 5";
+    cozy.tagline = "For couples and remote workers — sleeps 6";
     cozy.seoTitle = "Cozy 1BR Vacation Rental in Lipa City, Batangas — Fiber WiFi at 500+ Mbps | Haven in Lipa";
     const plan = planListingPresentationFixes(rows);
     expect(plan.updates.find((u) => u.slug === "cozy-1-bedroom")).toBeUndefined();

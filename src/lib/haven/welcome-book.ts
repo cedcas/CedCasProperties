@@ -81,7 +81,7 @@ const THINGS_TO_DO: string[] = [
 const HOUSE_RULES: string[] = [
   "No pets inside or on the property. No parties/events without host approval. No smoking, vaping or e-cigarettes inside.",
   "Quiet hours 10 PM–8 AM. Check-in 2 PM, check-out 12 noon; early/late needs prior host approval (tell the team at least a day ahead).",
-  "Max occupancy: 1-Bedroom listing 5, 2-Bedroom listing 9; extra guests/visitors need host approval.",
+  "Max occupancy: 1-Bedroom listing 6, 2-Bedroom listing 10; extra guests/visitors need host approval.",
   "Leave the house as found (wash dishes, take out trash); caretaker inspects at check-out; guests liable for damage/missing items.",
   "No candles, incense or open flames; no cooking with strong-smelling ingredients.",
   "Turn off the aircon when not in use or when leaving (extra charges may apply).",
