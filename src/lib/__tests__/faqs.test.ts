@@ -70,8 +70,8 @@ describe("faqs", () => {
 
   it("FAQ #2 still preserves the approved capacities and the 24-combined-guest fact", () => {
     const item = faqs.find((f) => f.q === "How many guests can each unit accommodate?");
-    expect(item!.a).toContain("sleeps up to 5");
-    expect(item!.a).toContain("sleeps up to 9");
+    expect(item!.a).toContain("sleeps up to 6");
+    expect(item!.a).toContain("sleeps up to 10");
     expect(item!.a).toContain("sleeps up to 7");
     expect(item!.a).toContain("sleeps up to 11");
     expect(item!.a).toContain("sleeps up to 15");

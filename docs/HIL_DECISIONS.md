@@ -2238,6 +2238,82 @@ confirmation, never a guaranteed yes.
 ₱400/hour Mickey in Lipa / ₱300/hour Original Haven in Lipa split.
 ---
 
+## DEC-044 — B34 guest capacity is Cozy 6 / Spacious 10 (IKEA daybed, not a sofa bed); content fixed in code, production DB fix goes through a temporary admin route
+
+Date: 2026-12-06
+Status: Active. Built on `content/b34-capacity-ikea-120626` (from `origin/main` at
+`9c047f7`, which equals `origin/dev` after release PR #143). PR opened into `dev`. No
+migration — see Implications.
+Area: Website
+
+### Decision
+Cedric (Owner) replaced the sofa bed/roll-out setup in both B34 units with IKEA
+furniture and corrected `Property.maxGuests` in admin: Cozy 1-Bedroom (`cozy-1-bedroom`)
+is now **6**, Spacious 2-Bedroom (`spacious-2-bedroom`) is now **10** — up from 5 and 9.
+The real bed setup: Cozy — a loft bedroom (queen bed + floor mattress, sleeps 3) plus a
+living-room IKEA daybed (sleeps 3); Spacious — a master bedroom (queen bed + floor
+mattress, sleeps 3), a second bedroom (bunk bed + floor mattress, sleeps 4), plus a
+living-room IKEA daybed (sleeps 3). All beds, mattresses, and furniture in both units are
+now IKEA. `Property.maxGuests`, pricing, `includedGuests`, and the extra-guest-per-night
+fee were already correct before this PR — only guest-facing TEXT (seed content, the
+display layer, FAQs, Haven's Welcome Book excerpt, the admin SEO placeholder) still said
+"sleeps 5"/"up to 9"/sofa bed/roll-out, and this PR corrects that text to match.
+
+Fixed: `prisma/property-content/b34-content.ts` (seoTitle/seoDescription/tagline/
+heroSummary/bestForSegments/amenityDetails/propertyFaqs/housePolicies for both listings);
+`src/lib/property-display.ts`'s `CANONICAL_PROPERTY_DISPLAY[slug].bestFor` for the two B34
+slugs now builds its "sleeps N"/"up to N" number from a local `B34_MAX_GUESTS` constant
+instead of a number baked into a literal sentence (DEC-007 in spirit — this module stays
+Prisma-free per DEC-012/017, so it is a constant to keep in sync, not a live query);
+`src/lib/faqs.ts`'s three capacity-comparison FAQ answers; `src/lib/haven/welcome-book.ts`'s
+`HOUSE_RULES` max-occupancy line (what Haven tells a guest, scoped to B34 only per that
+file's own header); the admin `PropertyForm.tsx` SEO-title placeholder example. A new
+`src/lib/b34-capacity-fixes.ts` (same reviewed-replacement-table/exact-match/abort-on-
+mismatch shape as `src/lib/b34-speed-fixes.ts`/`drive-time-fixes.ts`, DEC-016's extension)
+plus a TEMPORARY DEC-012 route, `/api/admin/dev/fix-b34-capacity`, corrects the matching
+production DB text — not yet run. Never writes `maxGuests`, price, `includedGuests`, the
+extra-guest fee, or any booking field; never touches a review/testimonial, B38/Mickey, or
+pricing/booking logic.
+
+### Reason
+Property.maxGuests and the real-world bed setup changed; the guest-facing copy describing
+both units (and the FAQ/Haven answers guests actually see) had not caught up, so a guest
+reading the site or asking Haven "how many can this sleep?" would get the old, now-wrong
+answer and a now-nonexistent sofa bed/roll-out description.
+
+### Implications
+- Live `/properties/cozy-1-bedroom` and `/properties/spacious-2-bedroom` carry the
+  corrected numbers and bed descriptions as soon as this PR is merged and deployed — the
+  property detail pages are `force-dynamic` and read the content modules directly; only
+  the *already-written* production DB text (from the 2026-11-15 listing-presentation run,
+  which wrote the now-stale "sleeps 5"/"up to 9" into `Property.tagline`) needs the
+  temporary route below.
+- `src/lib/listing-presentation-fixes.ts`'s `KNOWN_TAGLINE_VARIANTS` allow-list gained the
+  exact "sleeps 5"/"up to 9" strings that route's 2026-11-15 run wrote to production, so a
+  hypothetical future re-run upgrades that value instead of aborting on it — that module's
+  own target (`CANONICAL_PROPERTY_DISPLAY[slug].bestFor`) now resolves to "sleeps 6"/"up to
+  10" automatically.
+- **Known, intentionally untouched inconsistency:** `docs/HIL Website Technical
+  Specification.md`, `docs/HIL SEO Technical Specification.md`, and this file's own
+  [DEC-001](#dec-001--five-public-listings-are-two-physical-houses-capacity-claims-must-sum-per-house)
+  still say Block 34's combined capacity is "up to 9" and the two-house simultaneous total
+  is "24, not 47." Block 34's own combined max is now `max(6, 10) = 10`, so the live total
+  (computed by `deriveHouses()`/`totalHouseCapacity()` in `src/lib/listings.ts`, which read
+  the real `maxGuests` values, already correct) is now **25, not 24** — this was already
+  true before this PR (the DB `maxGuests` values were already 6/10), so this PR did not
+  cause it and does not fix it. Recomputing and re-approving the combined-house total is a
+  decision-log change ([DEC-001](#dec-001--five-public-listings-are-two-physical-houses-capacity-claims-must-sum-per-house))
+  outside this PR's scope — flagged for the Owner to decide, not resolved here.
+- `SEO-DEC-014` below ("B34 Cozy 1-Bedroom capacity corrected to 5 guests") is superseded —
+  its status is annotated below; its original text is left as historical record.
+- No migration — `Property.maxGuests` was already correct before this PR; nothing here
+  changes the schema or any booking/pricing field.
+
+### Supersedes
+`SEO-DEC-014`'s "Cozy 1-Bedroom capacity corrected to 5 guests" (see its annotated status
+below).
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`
@@ -2264,7 +2340,7 @@ is a summary only.
 | **SEO-DEC-011** | Active | Standing content lens: "where to eat" → "where to stay," operationalizing SEO-DEC-005 as an ongoing weekly discipline. |
 | **SEO-DEC-012** | Active | Keyword-to-URL mapping rule: configuration-rental transactional queries map to the property/booking page; branded/franchise-adjacent terms map to the content hub, not a property page. |
 | **SEO-DEC-013** | Superseded by [DEC-036](#dec-036--early-check-inlate-checkout-is-now-a-per-listing-rate-₱400hr-mickey-in-lipa-₱300hr-original-haven-in-lipa-not-a-flat-₱200hr) (2026-11-17), itself superseded by [DEC-043](#dec-043--early-checkinlate-checkout-reverts-to-a-flat-₱200hour-at-both-houses-superseding-dec-036s-per-listing-₱400₱300-split) (2026-12-03) | B34 check-in 2:00 PM / B38 "Mickey" check-in 3:00 PM; checkout 12:00 PM (noon) at both (still active) — the early-check-in/late-checkout fee is a flat ₱200/hr at both houses again (DEC-043); DEC-036's ₱400hr Mickey/₱300hr Original Haven split is historical only. |
-| **SEO-DEC-014** | Active | B34 Cozy 1-Bedroom capacity corrected to 5 guests for all guest-facing content. |
+| **SEO-DEC-014** | Superseded by [DEC-044](#dec-044--b34-guest-capacity-is-cozy-6--spacious-10-ikea-daybed-not-a-sofa-bed-content-fixed-in-code-production-db-fix-goes-through-a-temporary-admin-route) (2026-12-06) | B34 Cozy 1-Bedroom capacity corrected to 5 guests for all guest-facing content — now 6 guests (Property.maxGuests changed, IKEA daybed replaces the sofa bed/roll-out). |
 | **SEO-DEC-015** | Active | Guest-facing payment copy says "Credit/Debit Card," never "Stripe." |
 | **SEO-DEC-016** | Active | Public FAQ omits security-deposit and ID/KYC questions until a formal policy exists — states neither that a deposit is required nor that none is. |
 | **SEO-DEC-017** | Active | Public FAQ/Quick Reply content boundary: never publishes arrival procedures, lockbox/access instructions, door/gate codes, or Wi-Fi credentials. |
