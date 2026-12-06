@@ -101,8 +101,13 @@ export function planNameFix(slug: string, currentName: string): Replacement | nu
 // keyword tagline, a dev-only variant, or the current (still keyword-based)
 // seed value. Anything else is unexpected — abort rather than guess at it.
 const KNOWN_TAGLINE_VARIANTS: Record<string, string[]> = {
-  "cozy-1-bedroom": ["Solar Power • Netflix • Wi-Fi • 5 Pax"],
-  "spacious-2-bedroom": ["Netflix • Wi-Fi • 9 Pax • Parking"],
+  // "sleeps 5"/"up to 9" are the bestFor values this run itself wrote to
+  // production on 2026-11-15 (planHash 914e8a633bfc9051) — now superseded by
+  // the B34 capacity fix (2026-12-06, maxGuests 6/10), kept here so a
+  // hypothetical future re-run upgrades that exact already-written value
+  // instead of aborting on it.
+  "cozy-1-bedroom": ["Solar Power • Netflix • Wi-Fi • 5 Pax", "For couples and remote workers — sleeps 5"],
+  "spacious-2-bedroom": ["Netflix • Wi-Fi • 9 Pax • Parking", "For barkadas and two families — up to 9"],
   "mickey-in-lipa--family-staycation--sleeps-7": [
     "Mickey-Themed • Fiber up to 520 Mbps • Sleeps 7 • Garage", // production, pre-DEC-034
     "Mickey-Themed • 500 Mbps Wi-Fi • Sleeps 7 • Garage", // dev

@@ -148,7 +148,7 @@ export default function PropertyForm({
             <div>
               <label htmlFor="seoTitle" className={labelCls}>SEO Title</label>
               <input id="seoTitle" name="seoTitle" value={form.seoTitle} onChange={handle} className={inputCls}
-                placeholder="e.g. Cozy 1BR Vacation Rental in Lipa City — Sleeps 5" />
+                placeholder="e.g. Cozy 1BR Vacation Rental in Lipa City — Sleeps 6" />
               <CharCount
                 length={stripBrandSuffix(form.seoTitle).length}
                 target={SEO_TITLE_TARGET}

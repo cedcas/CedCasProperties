@@ -4,6 +4,57 @@
 
 ---
 
+## 2026-12-06 — B34 guest capacity text + IKEA bed setup (content/b34-capacity-ikea-120626)
+
+Area: Website
+
+Status: Built and tested on `content/b34-capacity-ikea-120626` (from `origin/main` at
+`9c047f7`, which equals `origin/dev` after release PR #143); PR opened into `dev`.
+**No migration, no production/dev database write by this PR** — a TEMPORARY DEC-012
+admin route is included for the Owner to run against production separately.
+
+### Outcome
+Cedric's spec: `Property.maxGuests` is already correct in the database (Cozy 1BR 6,
+Spacious 2BR 10, up from 5/9) and the old sofa bed/roll-out was replaced with IKEA
+furniture, but guest-facing TEXT across the codebase had not caught up — see
+[DEC-044](HIL_DECISIONS.md).
+
+- Real bed setup, now reflected everywhere: Cozy 1BR — loft bedroom (queen bed + floor
+  mattress, sleeps 3) plus a living-room IKEA daybed (sleeps 3); Spacious 2BR — master
+  bedroom (queen bed + floor mattress, sleeps 3), second bedroom (bunk bed + floor
+  mattress, sleeps 4), plus a living-room IKEA daybed (sleeps 3).
+- `prisma/property-content/b34-content.ts`: seoTitle/seoDescription/tagline/heroSummary/
+  bestForSegments/amenityDetails/propertyFaqs/housePolicies corrected for both listings
+  (sofa bed/roll-out → IKEA daybed, "sleeps 5/9" → "sleeps 6/10").
+  `src/lib/property-display.ts`'s `CANONICAL_PROPERTY_DISPLAY[slug].bestFor` for the two
+  B34 slugs now builds its number from a local `B34_MAX_GUESTS` constant instead of a
+  literal sentence, so the phrase and the number can't drift apart again.
+- `src/lib/faqs.ts` (3 capacity-comparison answers), `src/lib/haven/welcome-book.ts`'s
+  `HOUSE_RULES` max-occupancy line (what Haven tells a guest, B34-only per that file's own
+  scoping), and the admin `PropertyForm.tsx` SEO-title placeholder corrected.
+- New `src/lib/b34-capacity-fixes.ts` — same reviewed-replacement-table / exact-match /
+  abort-on-mismatch shape as `src/lib/b34-speed-fixes.ts`/`drive-time-fixes.ts` (DEC-016's
+  extension), but with a whole-array-element swap for JSON fields whose bed count
+  structurally changed (bullet count, not just wording) and a narrow `housePolicies.
+  maxGuests`-only number rule — plus a TEMPORARY DEC-012 route,
+  `/api/admin/dev/fix-b34-capacity`, to correct the matching production DB text (the
+  `Property.tagline` etc. the 2026-11-15 listing-presentation run already wrote with the
+  old numbers). **Not yet run against production.**
+- `src/lib/listing-presentation-fixes.ts`'s `KNOWN_TAGLINE_VARIANTS` extended with the
+  exact "sleeps 5"/"up to 9" strings that run wrote, so a hypothetical future re-run
+  upgrades them instead of aborting.
+- Never touches `Property.maxGuests`, price, `includedGuests`, the extra-guest fee,
+  booking logic, Mickey/B38, or any guest review/testimonial.
+- Found and flagged, not fixed (a decision-log change, not a text fix, and predates this
+  PR): Block 34's own combined capacity and DEC-001's two-house simultaneous total ("24,
+  not 47") in `HIL_DECISIONS.md` and both technical specs are now stale — Block 34's real
+  combined max is `max(6, 10) = 10`, so the live total is 25, not 24.
+- Lint/typecheck (`tsc --noEmit`)/`npx vitest run` clean (297 files / 5,724 tests, 102 new,
+  including a new banned-string source-coverage test and a fixture-driven test for the new
+  fixes module).
+
+---
+
 ## 2026-12-03 — Early check-in/late checkout fee reverted to a flat ₱200/hour at both houses (content/early-late-fee-200-120326)
 
 Area: Website / Haven (AI chat)
