@@ -30,6 +30,7 @@ import { nightsBetween } from "@/lib/dates";
 import { assertInventoryScopeAvailable, AvailabilityConflictError } from "@/lib/availability";
 import { withInventoryLock } from "@/lib/inventory-lock";
 import { reconcileSource } from "@/lib/inventory-groups";
+import { syncGuestStayFromBooking } from "@/lib/guest-stay-sync";
 import { bookingPaymentIntentMetadata, toStripeAmount, verifyPaymentIntent } from "@/lib/stripe-payment";
 import {
   paidUnavailableGuestMessage,
@@ -181,6 +182,21 @@ async function claimDates(
       { kind: "booking", id: booking.id, propertyId: booking.propertyId, start: booking.checkIn, end: booking.checkOut, isActive: true },
       { db: tx }
     );
+    // UGSR one-way sync (Phase 1/P02): approved → pending/confirmed is the moment this
+    // request starts holding dates, so the stay-registry projection is created/updated in
+    // the SAME transaction as the status change. Built from the already-loaded `booking`
+    // + `to` rather than re-reading it, so this doesn't need another `tx.booking` call.
+    await syncGuestStayFromBooking(tx, {
+      id: booking.id,
+      propertyId: booking.propertyId,
+      guestName: booking.guestName,
+      guestEmail: booking.guestEmail,
+      guestPhone: booking.guestPhone,
+      guests: booking.guests,
+      checkIn: booking.checkIn,
+      checkOut: booking.checkOut,
+      status: to,
+    });
   });
 }
 

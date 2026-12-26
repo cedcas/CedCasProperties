@@ -2314,6 +2314,87 @@ answer and a now-nonexistent sofa bed/roll-out description.
 below).
 ---
 
+## DEC-045 — Unified Guest Stay Registry (UGSR) Phase 1 (P02): `GuestStay` is a one-way, additive projection of `Booking`/`ExternalCalendarEvent`, never a second availability engine
+
+Date: 2026-12-26
+Status: Active. Built on `feat/ugsr-phase-05-1`. PR not yet opened. New migration
+(additive) — see Implications. Not applied to any database.
+Area: Website (data model / booking lifecycle)
+
+### Decision
+Per the Owner-approved planning specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`, all 14 §12 decisions accepted
+2026-12-26), this PR implements Phase 0.5 (a shared DEC-042 check-in/checkout time
+constants module) and Phase 1/P02 (the `GuestStay`/`GuestStayAccessCredential` schema and
+its one-way sync). The decisions actually committed to code by this PR:
+
+- `GuestStay` is a thin, persisted row, one-way synced FROM `Booking` (and, from Phase 2/P03
+  onward, `ExternalCalendarEvent`) — it never drives availability math and is never read by
+  `availability.ts`, `booking-amendment.ts`'s eligibility logic, or
+  `external-calendar-sync.ts` (enforced by a static test,
+  `src/lib/__tests__/guest-stay-one-way-invariant.test.ts`, not just a comment).
+- `sourceChannel` and `reservationStatus` are open `String` columns (§12 item 14) — the same
+  convention as `Booking.status` — so a future channel or status value never needs a
+  migration.
+- A field's `fieldProvenance` entry with `verified: true` is never silently overwritten by
+  an automated sync (§4/§12 item 14's precedence rule) — verified in
+  `src/lib/__tests__/guest-stay.test.ts` and `guest-stay-sync.test.ts`.
+- `actualCheckInAt`/`actualCheckOutAt` ship in this first migration rather than a later one
+  (§12 item 10).
+- `GuestStayAccessCredential` is a separate table, vendor-reference-only — no raw PIN, no
+  phone-derived code, ever stored (§12 item 1, §9.2); it is unused by Phase 1 (no write path
+  yet) but the table exists so Phase 3/P04's admin UI has somewhere to write without a
+  second migration.
+- The one-way sync hook is wired into every HIL `Booking` create/status-change path:
+  instant/direct booking creation (`src/app/api/bookings/route.ts`), the request lifecycle
+  (`src/lib/booking-requests.ts`: create, approve, decline, expire), GCash/BPI "I've
+  Paid"/Stripe confirmation (`src/lib/booking-payment.ts`'s `claimDates`), admin status
+  changes (`src/app/api/admin/bookings/[id]/route.ts`), and `commitAmendment()`'s own
+  transaction (`src/lib/booking-amendment.ts`) — the amendment case lands atomically with
+  the `Booking` write it projects, every other case is a best-effort call after the
+  `Booking` write commits (same convention as the existing `reconcileBookingDerivedBlocks`
+  calls at those sites).
+- DEC-042's check-in/checkout time constants (B34 2:00 PM, B38 3:00 PM, checkout 12:00 PM,
+  Asia/Manila), previously duplicated across `owner-facts.ts` and
+  `kitchen-checkin-sanitizer.ts`, are centralized in a new `src/lib/property-house-hours.ts`
+  (§12 item 11) — both existing files now import the house-slug mapping and hour digits from
+  it instead of redeclaring them; neither file's actual wording or regex *behavior* changed
+  (verified by the existing `kitchen-checkin-sanitizer.test.ts` suite staying green
+  unmodified).
+
+Everything else in the spec's 14 §12 decisions (credential custody model's eventual vendor
+choice, the external API's payload shape, the PII retention window's cron job, the privacy
+policy update, admin RBAC, duplicate-merge UI) is **not** implemented by this PR — those are
+Phase 2 (P03) through Phase 4 (P05) and remain spec-only until their own phase ships.
+
+### Reason
+The spec's planning phase (approved as PR #146, `docs/ugsr-plan`) deliberately recorded its
+14 decisions without implementing any of them — "Approving this specification does not
+authorize code, migrations, vendor setup or deploys." This is the first PR that turns a
+subset of those decisions into committed schema and code, so they are recorded here against
+the actual implementation rather than left as planning-only text.
+
+### Implications
+- New migration `prisma/migrations/20261226120000_add_guest_stay_registry/` (additive only
+  — two new tables, no existing table touched) is **not applied to any database by this
+  PR** — per DEC-026, an operator must apply it to dev before the merge-to-`dev` build
+  passes the release gate, and the Owner must approve + apply it to production before any
+  future `dev`→`main` release.
+- `AdminPermission.guestStays`, the `/admin/guest-stays` UI, and any admin write path to
+  `GuestStayAccessCredential` are Phase 3/P04 — not built here. The table exists but nothing
+  in this PR ever inserts a row into it.
+- `GuestStay` rows are created continuously from this PR onward for every HIL booking (not
+  backfilled) — `src/lib/guest-stay-sync.ts`'s `planBackfillGuestStaysFromBookings()` is a
+  dry-run-safe planning helper for older bookings, provided but **never invoked
+  automatically** by any route or cron; running an actual backfill is a future operator
+  decision, not authorized by this PR.
+- No Airbnb-sourced `GuestStay` rows exist yet — Phase 2/P03 (classification against real
+  sanitized iCal payloads, §5.1/§12 item 5) is a separate, still-unstarted phase.
+
+### Supersedes
+None — net new.
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`

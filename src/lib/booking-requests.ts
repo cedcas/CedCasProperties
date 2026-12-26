@@ -36,6 +36,7 @@ import {
 import type { AdminActor } from "@/lib/admin-permissions";
 import type { BookingQuote } from "@/lib/booking-quote";
 import { OPEN_REQUEST_STATUSES } from "@/lib/booking-status";
+import { syncGuestStayFromBooking } from "@/lib/guest-stay-sync";
 import {
   ADMIN_REQUEST_EMAIL_TO,
   bookingPaymentUrl,
@@ -215,6 +216,13 @@ export async function createBookingRequest(input: {
       select,
     }));
 
+  // UGSR one-way sync (Phase 1/P02): best-effort — a sync failure must not fail the request.
+  try {
+    await syncGuestStayFromBooking(prisma, row.id);
+  } catch (err) {
+    console.error("[booking-requests] guest-stay sync failed:", err);
+  }
+
   return {
     id: row.id,
     total: Number(row.totalPrice),
@@ -312,6 +320,12 @@ export async function approveBookingRequest(input: {
     throw new BookingRequestError(409, "This request was already decided or has expired.", "not_requested");
   }
 
+  try {
+    await syncGuestStayFromBooking(prisma, booking.id);
+  } catch (err) {
+    console.error("[booking-requests] guest-stay sync failed:", err);
+  }
+
   await logAction({
     ...adminLog(input.actor, input.ipAddress),
     action: `Approved booking request #${booking.id}`,
@@ -360,6 +374,12 @@ export async function declineBookingRequest(input: {
     throw new BookingRequestError(409, "This request was already decided or has expired.", "not_requested");
   }
 
+  try {
+    await syncGuestStayFromBooking(prisma, booking.id);
+  } catch (err) {
+    console.error("[booking-requests] guest-stay sync failed:", err);
+  }
+
   await logAction({
     ...adminLog(input.actor, input.ipAddress),
     action: `Declined booking request #${booking.id}`,
@@ -399,6 +419,11 @@ export async function processBookingRequests(now: Date = new Date()): Promise<Re
       const claimed = await prisma.booking.updateMany({ where: { ...where, id: row.id }, data: { status: "expired" } });
       if (claimed.count === 0) continue;
       count++;
+      try {
+        await syncGuestStayFromBooking(prisma, row.id);
+      } catch (err) {
+        console.error("[booking-requests] guest-stay sync failed:", err);
+      }
       await logAction({
         actor: "System",
         actorRole: "admin",

@@ -10,6 +10,8 @@ const { db, tx, stripeRetrieve, sendMail, logAction, assertScope, reconcileSourc
   const tx = {
     $queryRaw: vi.fn(),
     booking: { findUniqueOrThrow: vi.fn(), update: vi.fn() },
+    // UGSR (Phase 1/P02): claimDates syncs the GuestStay projection in the same tx.
+    guestStay: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn() },
   };
   return {
     tx,
@@ -112,6 +114,8 @@ beforeEach(() => {
   db.adminLog.create.mockResolvedValue({});
   tx.booking.findUniqueOrThrow.mockResolvedValue({ status: "approved", stripePaymentIntentId: null });
   tx.booking.update.mockResolvedValue({});
+  tx.guestStay.findUnique.mockResolvedValue(null);
+  tx.guestStay.upsert.mockResolvedValue({});
   assertScope.mockResolvedValue(undefined);
   stripeRetrieve.mockResolvedValue(paidIntent());
   sendMail.mockResolvedValue(undefined);

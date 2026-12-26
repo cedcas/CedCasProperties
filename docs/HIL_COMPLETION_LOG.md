@@ -4,6 +4,105 @@
 
 ---
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 0.5 + Phase 1/P02 (feat/ugsr-phase-05-1)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-05-1` (from `origin/main` after PR #146's
+UGSR planning spec merged). **New migration, additive-only, not applied to any
+database; not yet committed/pushed, no PR.** See [DEC-045](HIL_DECISIONS.md).
+
+### Outcome
+Implements the first two phases of the Owner-approved Unified Guest Stay Registry
+specification (`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`) — the data model
+and its one-way sync, nothing further. Phases 2–4 (Airbnb iCal classification, admin UI,
+the external API) are explicitly out of scope for this PR.
+
+**Phase 0.5 — shared check-in/checkout time module:**
+- New `src/lib/property-house-hours.ts` centralizes the DEC-042 facts (B34 check-in
+  2:00 PM, B38 check-in 3:00 PM, checkout 12:00 PM at both, Asia/Manila, fixed UTC+8) that
+  were previously redeclared in both `owner-facts.ts` and `kitchen-checkin-sanitizer.ts`:
+  the house-to-slug mapping, the per-house check-in hour, and pure
+  `manilaWallClockToUtcInstant`/`checkInInstant`/`checkOutInstant` helpers.
+  `kitchen-checkin-sanitizer.ts`'s `B34_SLUGS` set and hardcoded "3"/"2" digit swap, and
+  `owner-facts.ts`'s `THREE_PM_TOKEN_SOURCE` regex, now both import from this module —
+  no wording or regex-matching behavior changed (the existing
+  `kitchen-checkin-sanitizer.test.ts` suite passes unmodified).
+- New `src/lib/__tests__/property-house-hours.test.ts` — slug→house mapping, the DEC-042
+  time facts, and the UTC-offset math across a midnight-rollover edge case; runs (like
+  every suite in this repo) under all three TZ projects (America/Chicago, UTC,
+  Asia/Manila) to prove the Manila-offset math is TZ-independent.
+
+**Phase 1/P02 — `GuestStay` data model, migration, service layer, one-way sync:**
+- `prisma/schema.prisma`: new `GuestStay` model (source linkage to `Booking`/
+  `ExternalCalendarEvent` via unique nullable FKs, a self-referential `mergedIntoStayId`
+  for non-destructive duplicate resolution, guest contact fields, dates,
+  `actualCheckInAt`/`actualCheckOutAt`, open-string `sourceChannel`/`reservationStatus`,
+  `fieldProvenance` JSON-as-text, `dataCompletenessStatus`, `welcomeMessage`,
+  `lockAssignmentStatus`) and `GuestStayAccessCredential` (vendor-reference-only — no raw
+  PIN ever stored, Owner decision §12 item 1). Inverse relation fields added to `Booking`,
+  `ExternalCalendarEvent`, `Property`. New migration
+  `prisma/migrations/20261226120000_add_guest_stay_registry/` — hand-authored (no local
+  shadow database available in this sandbox) and cross-checked byte-for-byte against
+  `npx prisma migrate diff --from-empty --to-schema-datamodel` output for both new tables;
+  additive only, no existing table touched. **Not applied to any database.**
+- New `src/lib/guest-stay.ts` — pure, database-free derivation functions:
+  `computeOccupancyStatus` (the §4.1 state table: upcoming/arriving_today/in_house/
+  departing_today/completed/vacant, with `needs_review`, `cancelled`, a merged-away row,
+  and `actualCheckInAt`/`actualCheckOutAt` all correctly never reporting as occupied or
+  overriding the calendar-date guess), `stayNights`, `computeDataCompleteness`,
+  `reservationStatusFromBookingStatus`, `stayCheckInInstant`/`stayCheckOutInstant` (reusing
+  `property-house-hours.ts`), and `planGuestStayFromBooking` (the pure "build the upsert
+  payload from a Booking, preserving any manually-verified field" function the DB-backed
+  sync calls into).
+- New `src/lib/guest-stay-sync.ts` — `syncGuestStayFromBooking(db, bookingOrId)` idempotently
+  upserts the single `GuestStay` row keyed by the unique `bookingId`; accepts either a
+  transaction client (for an atomic in-transaction sync) or the default `prisma` client (for
+  a best-effort post-write sync, matching the existing `reconcileBookingDerivedBlocks`
+  convention). Also `planBackfillGuestStaysFromBookings` — a dry-run-safe, read-only
+  backfill planner, never invoked automatically by any route or cron.
+- One-way sync wired into every HIL booking create/status-change path: instant/direct
+  booking creation (`src/app/api/bookings/route.ts`), the request lifecycle (`src/lib/
+  booking-requests.ts`: create, approve, decline, cron expiry), GCash/BPI "I've Paid"/
+  Stripe confirmation (`src/lib/booking-payment.ts`'s `claimDates`, inside its existing
+  `withInventoryLock` transaction), admin status changes (`src/app/api/admin/bookings/
+  [id]/route.ts`), and `commitAmendment()`'s own transaction (`src/lib/
+  booking-amendment.ts`, called last, right after the `AdminLog` entry).
+- **One-way invariant enforced by a static test**, not just a design doc: `src/lib/
+  __tests__/guest-stay-one-way-invariant.test.ts` scans `availability.ts`,
+  `booking-amendment.ts`, and `external-calendar-sync.ts` for any `guestStay`/`GuestStay`/
+  `guest-stay` reference and fails if one exists outside the one explicitly-allowed
+  `commitAmendment()` write-hook call.
+- New `src/lib/__tests__/guest-stay.test.ts` (occupancy-state derivation across every
+  §4.1 state, data completeness, provenance round-tripping, `planGuestStayFromBooking`
+  including the "never downgrade a verified field" precedence rule) and `src/lib/
+  __tests__/guest-stay-sync.test.ts` (idempotency: create → amend → cancel updates the
+  same row, row count stays 1, a manually-verified field survives a conflicting re-sync;
+  tested against a minimal in-memory Prisma stand-in, same DEC-012 no-real-database
+  posture as every other feature in this codebase). All test fixtures use synthetic data
+  only ("Jane Doe", `+639000000000`) — zero real guest PII or access codes.
+- Existing `src/lib/__tests__/booking-payment.test.ts`'s mocked transaction client
+  extended with `guestStay.findUnique`/`upsert` stubs so `claimDates`'s new sync call
+  resolves in that suite's existing mock-tx pattern.
+
+### Verification
+`npx prisma generate` succeeds; `npm run typecheck` clean; `npm run lint` clean (0 errors,
+2 pre-existing unrelated warnings); `npm test` clean — 309 files / 5,868 tests, 144 new,
+0 failures. `npm run test:migrations` not run (needs a loopback MariaDB server, unavailable
+in this sandbox — same limitation noted in several prior entries, e.g. DEC-038/DEC-035's
+log entries).
+
+### Not done by this PR
+- Phase 2/P03 (Airbnb iCal classification against real sanitized payloads), Phase 3/P04
+  (admin UI, `AdminPermission.guestStays`), Phase 4/P05 (the external API, `ApiClient`/
+  `ApiClientProperty`/`ApiAccessLog`) — all spec-only, unimplemented.
+- The migration is not applied to the dev or production database — per DEC-026, that is
+  an operator step after this PR is reviewed, before it merges to `dev`.
+- No backfill was run for bookings that predate this PR; `planBackfillGuestStaysFromBookings`
+  exists but nothing calls it.
+
+---
+
 ## 2026-12-26 — Stay Match v1.0.4: nightly prices removed from the blog widget (fix/blog-widget-hide-prices)
 
 Area: Blog
