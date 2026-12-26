@@ -1,6 +1,6 @@
 # HIL Feature Spec — Unified Guest Stay Registry (UGSR)
 
-**Status:** **Approved Planning Specification (Dec 26, 2026).** The Owner accepted all 14 recommended §12 decisions on Dec 26, 2026. Phase 0.5 and Phase 1 (P02) are implemented and merged (DEC-045). Phase 2 (P03) — Airbnb iCal integration — is implemented on branch `feat/ugsr-phase-2-ical`, not yet merged: see the Phase 2 findings notes under §4 and §5.1 below. **Phase 3 (P04) — the admin interface — is implemented on branch `feat/ugsr-phase-3-admin`, not yet merged, and its one additive migration (`AdminPermission.guestStays`) is not yet applied to any database**: see the Phase 3 implementation notes under §6 below. **Phase 4 (P05) — the Secure Guest Stay v1 API, MVP complete — is implemented on branch `feat/ugsr-phase-4-api`, not yet merged, and its one additive migration (`ApiClient`/`ApiClientProperty`/`ApiAccessLog`) is not yet applied to any database**: see the Phase 4 implementation notes under §7.10 below. Every remaining implementation phase still requires the Owner's go-ahead, and every migration still follows the standard dev → Owner approval → production sequence (DEC-026). Approving this specification does not authorize code, migrations, vendor setup or deploys.
+**Status:** **Approved Planning Specification (Dec 26, 2026).** The Owner accepted all 14 recommended §12 decisions on Dec 26, 2026. Phase 0.5 and Phase 1 (P02) are implemented and merged (DEC-045). Phase 2 (P03) — Airbnb iCal integration — is implemented on branch `feat/ugsr-phase-2-ical`, not yet merged: see the Phase 2 findings notes under §4 and §5.1 below. **Phase 3 (P04) — the admin interface — is implemented on branch `feat/ugsr-phase-3-admin`, not yet merged, and its one additive migration (`AdminPermission.guestStays`) is applied on dev, pending Owner approval + production**: see the Phase 3 implementation notes under §6 below. **Phase 4 (P05) — the Secure Guest Stay v1 API, MVP complete — is implemented on branch `feat/ugsr-phase-4-api`, not yet merged, and its one additive migration (`ApiClient`/`ApiClientProperty`/`ApiAccessLog`) is not yet applied to any database**: see the Phase 4 implementation notes under §7.10 below. Every remaining implementation phase still requires the Owner's go-ahead, and every migration still follows the standard dev → Owner approval → production sequence (DEC-026). Approving this specification does not authorize code, migrations, vendor setup or deploys.
 **Estimate:** ~8.5–10.5 development sessions through MVP (Phases 0.5–4, P02–P05); +3–4 sessions for post-MVP email enrichment (Phase 5, P06). See §10.
 **Date:** 2026-12-26
 **Base commit:** `23365d5` (branch `docs/ugsr-plan`, worktree `ugsr-plan`)
@@ -646,11 +646,14 @@ Implemented substantially as recommended above (§7), with these choices recorde
   unauthorized. Treat the uniform body as the authoritative contract; §7.9's differentiated
   revoked-client example above is historical only.
 - **Token verification environment binding:** `activeApiTokenPrefix()`
-  (`src/lib/guest-stay-api.ts`) checks `process.env.VERCEL_ENV === "production" ||
-  process.env.NODE_ENV === "production"` and is used both to mint and to verify — a
-  `hil_test_` token issued against dev/preview never verifies if the environment later
-  reports as production, and vice versa. This is the "accept the active environment's
-  prefix" reading of §7.3, not "accept either prefix everywhere."
+  (`src/lib/guest-stay-api.ts`) checks `VERCEL_ENV === "production"` alone whenever
+  `VERCEL_ENV` is set, falling back to `NODE_ENV === "production"` only when `VERCEL_ENV`
+  is unset — Next.js sets `NODE_ENV=production` for every Vercel build including Preview
+  (`dev.haveninlipa.com`), so treating either as sufficient would wrongly mint/accept
+  `hil_live_` on Preview. It is used both to mint and to verify — a `hil_test_` token
+  issued against dev/preview never verifies if the environment later reports as
+  production, and vice versa. This is the "accept the active environment's prefix"
+  reading of §7.3, not "accept either prefix everywhere."
 - **Occupancy resolution reuses `computeOccupancyStatus` (`src/lib/guest-stay.ts`)
   unchanged** — `resolvePropertyOccupancy()` queries only `GuestStay` rows with
   `reservationStatus: "confirmed", mergedIntoStayId: null` for the property, so a
@@ -780,7 +783,7 @@ Every phase below that adds or changes `prisma/schema.prisma` ships an **additiv
 | 0.5 | — (preparatory) | Extract the duplicated DEC-042 check-in/checkout time constants into one shared module, refactor Haven's 3 existing enforcement layers to import from it (§12 item 11) | No | 0.5 |
 | 1 | P02 | `GuestStay` + `GuestStayAccessCredential` schema design finalization, migration, base service-layer CRUD, sync hooks wired into `commitAmendment()`'s transaction and the booking-creation/confirmation path, unit tests | Yes (additive) | 2 |
 | 2 | P03 | Airbnb iCal integration: classification heuristic (prerequisite: inspect sanitized real payloads from HIL's existing configured property iCal feeds, §5.1), `guest-stay-sync.ts` hooked into `external-calendar-sync.ts`'s existing upsert step, idempotent upsert/retire, duplicate-prevention heuristic, shared-inventory-awareness tests, ambiguous-flagging | No new tables (uses Phase 1's) | 2–3 |
-| 3 | P04 | Admin: `guestStays` permission module, list views (7 filters on one table), detail/edit screen, lock-credential admin action, `AdminLog` wiring, "resolve duplicate" action — **implemented on `feat/ugsr-phase-3-admin`, Dec 26, 2026, not yet merged; see §6.4** | Yes (additive: `AdminPermission.guestStays` column — migration `20261226130000_add_admin_permission_guest_stays`, **not applied to any database**) | 2–3 |
+| 3 | P04 | Admin: `guestStays` permission module, list views (7 filters on one table), detail/edit screen, lock-credential admin action, `AdminLog` wiring, "resolve duplicate" action — **implemented on `feat/ugsr-phase-3-admin`, Dec 26, 2026, not yet merged; see §6.4** | Yes (additive: `AdminPermission.guestStays` column — migration `20261226130000_add_admin_permission_guest_stays`, **applied on dev, pending production**) | 2–3 |
 | 4 | P05 | Secure API: `ApiClient`/`ApiClientProperty`/`ApiAccessLog` migration, auth middleware, minimal-payload endpoint, rate limiting, error handling, docs — **completes the MVP — implemented on `feat/ugsr-phase-4-api`, Dec 26, 2026, not yet merged; see §7.10** | Yes (additive: migration `20261226140000_add_guest_stay_api_clients`, **not applied to any database**) | 2 |
 | 5 | P06 | Post-MVP, **prerequisite: real Airbnb confirmation/modification/cancellation emails plus a dedicated forwarding mailbox** (a non-code blocker, not a session count): dedicated mailbox + poller, classifier, extractor, matcher, precedence/merge, dedupe, audit | Yes (additive: `ProcessedAirbnbEmail`, `AdminLog.actorRole` extension) | 3–4 |
 

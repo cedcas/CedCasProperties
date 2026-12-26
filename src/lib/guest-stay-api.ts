@@ -31,13 +31,17 @@ export const API_TOKEN_PREFIX_TEST = "hil_test_";
 
 /**
  * Which prefix this running environment mints AND accepts. Vercel sets `VERCEL_ENV`
- * ("production" | "preview" | "development"); a plain Node/CI run only has `NODE_ENV`.
- * Checking either covers both. A token minted in one environment is never valid in the
- * other — a `hil_test_` token issued against dev never works in production, and vice
- * versa, which is the whole point of having two prefixes.
+ * ("production" | "preview" | "development"); a plain Node/CI run only has `NODE_ENV`. When
+ * `VERCEL_ENV` is set it decides alone — Next.js sets `NODE_ENV=production` for every Vercel
+ * build INCLUDING Preview (`dev.haveninlipa.com`), so falling back to `NODE_ENV` whenever
+ * `VERCEL_ENV` is already present would wrongly mint/accept `hil_live_` on Preview. `NODE_ENV`
+ * is only consulted when `VERCEL_ENV` is unset (a plain Node/CI run). A token minted in one
+ * environment is never valid in the other — a `hil_test_` token issued against dev never
+ * works in production, and vice versa, which is the whole point of having two prefixes.
  */
 export function activeApiTokenPrefix(): typeof API_TOKEN_PREFIX_LIVE | typeof API_TOKEN_PREFIX_TEST {
-  const isProduction = process.env.VERCEL_ENV === "production" || process.env.NODE_ENV === "production";
+  const vercelEnv = process.env.VERCEL_ENV;
+  const isProduction = vercelEnv ? vercelEnv === "production" : process.env.NODE_ENV === "production";
   return isProduction ? API_TOKEN_PREFIX_LIVE : API_TOKEN_PREFIX_TEST;
 }
 
@@ -242,11 +246,22 @@ interface GuestStayOccupancyCandidate {
 }
 
 /**
+ * On a same-day turnover (one stay departing today, another arriving or already in house on
+ * the same property), an arriving/in-house guest always deterministically outranks a departing
+ * one — higher number wins in {@link resolvePropertyOccupancy}'s candidate scan, regardless of
+ * DB row order.
+ */
+const OCCUPIED_STATUS_PRIORITY = { in_house: 3, arriving_today: 2, departing_today: 1 } as const;
+
+/**
  * Resolves one property's current `occupancyStatus` for the external API (§4.1's
  * derivation table, extended with the maintenance-block precedence rule). An active
  * authorized stay ALWAYS takes precedence over a maintenance block — the stay is checked
  * first and returned immediately when occupied; the block is only consulted when no
- * stay is occupying the property right now.
+ * stay is occupying the property right now. On a same-day turnover, the highest-priority
+ * candidate wins (see {@link OCCUPIED_STATUS_PRIORITY}) rather than whichever row the DB
+ * query happens to return first — the query itself is still ordered
+ * (`checkInDate asc, id asc`) for a stable, reproducible scan order.
  *
  * `needs_review`, `cancelled`, and merged-away stays are excluded by the DB query itself
  * (`reservationStatus: "confirmed", mergedIntoStayId: null`) — they can never reach
@@ -274,6 +289,7 @@ export async function resolvePropertyOccupancy(propertyId: number, todayManila: 
         mergedIntoStayId: true,
         guestFirstName: true,
       },
+      orderBy: [{ checkInDate: "asc" }, { id: "asc" }],
     }),
     prisma.availabilityBlock.findFirst({
       where: {
@@ -287,14 +303,21 @@ export async function resolvePropertyOccupancy(propertyId: number, todayManila: 
     }),
   ]);
 
+  let best: { priority: number; occupancy: ResolvedOccupancy } | null = null;
   for (const stay of candidates as GuestStayOccupancyCandidate[]) {
     const occupancy = computeOccupancyStatus(stay, todayManila);
-    if (occupancy === "arriving_today" || occupancy === "in_house" || occupancy === "departing_today") {
+    const priority = OCCUPIED_STATUS_PRIORITY[occupancy as keyof typeof OCCUPIED_STATUS_PRIORITY];
+    if (!priority) continue;
+    if (!best || priority > best.priority) {
       // checkOutDate is guaranteed non-null here: computeOccupancyStatus only reaches
       // these branches after confirming both checkInDate and checkOutDate are set.
-      return { status: occupancy, guestFirstName: stay.guestFirstName, checkOutDate: stay.checkOutDate! };
+      best = {
+        priority,
+        occupancy: { status: occupancy as "arriving_today" | "in_house" | "departing_today", guestFirstName: stay.guestFirstName, checkOutDate: stay.checkOutDate! },
+      };
     }
   }
+  if (best) return best.occupancy;
   if (maintenanceBlock) return { status: "maintenance" };
   return { status: "vacant" };
 }

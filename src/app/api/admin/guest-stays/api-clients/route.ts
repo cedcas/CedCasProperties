@@ -27,7 +27,7 @@ export async function GET() {
     },
   });
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     clients: clients.map((c) => ({
       id: c.id,
       name: c.name,
@@ -39,6 +39,8 @@ export async function GET() {
       accessLogCount: c._count.accessLogs,
     })),
   });
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
 }
 
 // POST /api/admin/guest-stays/api-clients — create a client. Returns the bearer token
@@ -103,7 +105,7 @@ export async function POST(req: NextRequest) {
     metadata: { clientId: created.id, propertyIds },
   });
 
-  return NextResponse.json(
+  const res = NextResponse.json(
     {
       id: created.id,
       name: created.name,
@@ -113,4 +115,6 @@ export async function POST(req: NextRequest) {
     },
     { status: 201 }
   );
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
 }

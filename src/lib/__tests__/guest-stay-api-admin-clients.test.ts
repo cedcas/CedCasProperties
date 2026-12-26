@@ -83,6 +83,7 @@ describe("GET /api/admin/guest-stays/api-clients", () => {
     ]);
     const res = await listGet();
     expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const text = JSON.stringify(await res.json());
     expect(text).not.toContain("should-never-appear");
     expect(text).toContain("cozy-1-bedroom");
@@ -121,6 +122,7 @@ describe("POST /api/admin/guest-stays/api-clients", () => {
 
     const res = await listPost(postJson("http://localhost/x", { name: "Lobby display", propertyIds: [1, 2] }));
     expect(res.status).toBe(201);
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const body = await res.json();
     expect(typeof body.token).toBe("string");
     expect(body.token.length).toBeGreaterThan(10);

@@ -2538,9 +2538,12 @@ authenticated API surface in this repo**.
   narrowing, no existing table touched. **Not applied to any database by this PR**
   (DEC-026).
 - **Token format**: `<prefix><clientKey>.<secret>`, prefix `hil_live_` in production,
-  `hil_test_` everywhere else (`process.env.VERCEL_ENV === "production" ||
-  process.env.NODE_ENV === "production"`), so a token minted in one environment is never
-  valid in the other. `clientKey` is a random, non-secret, indexed lookup id (one Prisma
+  `hil_test_` everywhere else. When `VERCEL_ENV` is set, it alone decides (`VERCEL_ENV ===
+  "production"`); `NODE_ENV === "production"` is only the fallback when `VERCEL_ENV` is
+  unset — Next.js sets `NODE_ENV=production` for every Vercel build including Preview, so
+  checking `NODE_ENV` whenever `VERCEL_ENV` is already available would wrongly mint/accept
+  `hil_live_` on `dev.haveninlipa.com` (a Preview deploy). A token minted in one environment
+  is never valid in the other. `clientKey` is a random, non-secret, indexed lookup id (one Prisma
   `findUnique`, O(1)); only `sha256(secret + perClientSalt)` is ever persisted
   (`src/lib/guest-stay-api.ts`), matching the `hashIp()` "hash what doesn't need
   brute-force resistance" posture already used for Haven's rate limiter, not bcrypt (the

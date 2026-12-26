@@ -66,6 +66,26 @@ describe("activeApiTokenPrefix", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     expect(activeApiTokenPrefix()).toBe(API_TOKEN_PREFIX_LIVE);
   });
+
+  it("is hil_test_ on a Vercel Preview deploy even though NODE_ENV=production", () => {
+    // Next.js sets NODE_ENV=production for every Vercel build, including Preview
+    // (dev.haveninlipa.com) — VERCEL_ENV must be the sole decider whenever it's set.
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(activeApiTokenPrefix()).toBe(API_TOKEN_PREFIX_TEST);
+  });
+
+  it("is hil_live_ when VERCEL_ENV=production regardless of NODE_ENV", () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(activeApiTokenPrefix()).toBe(API_TOKEN_PREFIX_LIVE);
+  });
+
+  it("falls back to NODE_ENV when VERCEL_ENV is unset (plain Node/CI run)", () => {
+    vi.stubEnv("VERCEL_ENV", "");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(activeApiTokenPrefix()).toBe(API_TOKEN_PREFIX_LIVE);
+  });
 });
 
 describe("parseBearerToken / parseApiToken", () => {
@@ -307,13 +327,76 @@ describe("resolvePropertyOccupancy", () => {
     expect(result.status).toBe("vacant");
   });
 
-  it("queries only confirmed, non-merged-away stays", async () => {
+  it("queries only confirmed, non-merged-away stays, ordered for a deterministic scan", async () => {
     db.guestStay.findMany.mockResolvedValue([]);
     db.availabilityBlock.findFirst.mockResolvedValue(null);
     await resolvePropertyOccupancy(1, TODAY);
     expect(db.guestStay.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ reservationStatus: "confirmed", mergedIntoStayId: null }) })
+      expect.objectContaining({
+        where: expect.objectContaining({ reservationStatus: "confirmed", mergedIntoStayId: null }),
+        orderBy: [{ checkInDate: "asc" }, { id: "asc" }],
+      })
     );
+  });
+
+  it("same-day turnover: an in_house guest deterministically outranks a departing_today guest", async () => {
+    const departing = {
+      reservationStatus: "confirmed",
+      checkInDate: new Date("2026-12-23T00:00:00Z"),
+      checkOutDate: TODAY, // departing today
+      actualCheckInAt: null,
+      actualCheckOutAt: null,
+      mergedIntoStayId: null,
+      guestFirstName: "Departing Guest",
+    };
+    const inHouse = {
+      reservationStatus: "confirmed",
+      checkInDate: new Date("2026-12-24T00:00:00Z"),
+      checkOutDate: new Date("2026-12-30T00:00:00Z"), // in house through today
+      actualCheckInAt: null,
+      actualCheckOutAt: null,
+      mergedIntoStayId: null,
+      guestFirstName: "In House Guest",
+    };
+    // Row order deliberately has the departing guest first to prove priority, not row
+    // order, decides the winner.
+    db.guestStay.findMany.mockResolvedValue([departing, inHouse]);
+    db.availabilityBlock.findFirst.mockResolvedValue(null);
+    const result = await resolvePropertyOccupancy(1, TODAY);
+    expect(result.status).toBe("in_house");
+    if (result.status === "in_house" || result.status === "arriving_today" || result.status === "departing_today") {
+      expect(result.guestFirstName).toBe("In House Guest");
+    }
+  });
+
+  it("same-day turnover: an arriving_today guest deterministically outranks a departing_today guest", async () => {
+    const departing = {
+      reservationStatus: "confirmed",
+      checkInDate: new Date("2026-12-20T00:00:00Z"),
+      checkOutDate: TODAY, // departing today
+      actualCheckInAt: null,
+      actualCheckOutAt: null,
+      mergedIntoStayId: null,
+      guestFirstName: "Departing Guest",
+    };
+    const arriving = {
+      reservationStatus: "confirmed",
+      checkInDate: TODAY, // arriving today
+      checkOutDate: new Date("2026-12-29T00:00:00Z"),
+      actualCheckInAt: null,
+      actualCheckOutAt: null,
+      mergedIntoStayId: null,
+      guestFirstName: "Arriving Guest",
+    };
+    // Row order deliberately has the departing guest first to prove priority, not row
+    // order, decides the winner.
+    db.guestStay.findMany.mockResolvedValue([departing, arriving]);
+    db.availabilityBlock.findFirst.mockResolvedValue(null);
+    const result = await resolvePropertyOccupancy(1, TODAY);
+    expect(result.status).toBe("arriving_today");
+    if (result.status === "in_house" || result.status === "arriving_today" || result.status === "departing_today") {
+      expect(result.guestFirstName).toBe("Arriving Guest");
+    }
   });
 });
 
