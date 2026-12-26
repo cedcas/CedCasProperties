@@ -24,7 +24,7 @@ export default function PrivacyPage() {
       <main className="bg-offwhite min-h-screen pt-28 pb-20">
         <div className="max-w-3xl mx-auto px-6">
           <h1 className="font-serif font-semibold text-charcoal text-[2rem] mb-2">Privacy Policy</h1>
-          <p className="text-charcoal/40 text-[13px] mb-10">Last updated: November 18, 2026</p>
+          <p className="text-charcoal/40 text-[13px] mb-10">Last updated: December 26, 2026</p>
 
           <div className="prose-custom space-y-8 text-[14.5px] text-charcoal/75 leading-[1.85]">
             <section>
@@ -48,6 +48,9 @@ export default function PrivacyPage() {
               </ul>
               <p className="mt-3">
                 We may also collect basic technical data automatically, such as your IP address, browser type, and pages visited, through standard web analytics.
+              </p>
+              <p className="mt-3">
+                If you book one of our properties through a third-party booking platform such as Airbnb, we receive and synchronize reservation details from that platform — such as your stay dates, a booking reference, and any guest contact or arrival details provided for the stay — into our own internal stay-management systems. We use this information for operational purposes: preparing the property for your stay, coordinating check-in and access, and sending guest welcome and support messages. We handle this information under the Philippine Data Privacy Act of 2012 (RA 10173), the same as data you give us directly.
               </p>
             </section>
 
@@ -99,6 +102,10 @@ export default function PrivacyPage() {
               <p>
                 We retain booking records and contact messages for as long as necessary to fulfill our business and legal obligations.
                 If you would like your data removed, please contact us and we will process your request within a reasonable timeframe.
+              </p>
+              <p className="mt-3">
+                Reservation details we receive from third-party booking platforms such as Airbnb are kept under this same retention approach. If you booked through such a platform and have questions about, or would like to correct or request deletion of, that information, you can reach us at{" "}
+                <a href="mailto:customerservice@haveninlipa.com" className="text-forest underline">customerservice@haveninlipa.com</a>, subject to legal retention requirements.
               </p>
             </section>
 

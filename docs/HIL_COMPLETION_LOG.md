@@ -110,6 +110,42 @@ the guest-stay list/detail/create screens, and every admin write action §6.3 ca
 
 ---
 
+## 2026-12-26 — `/privacy` Airbnb-sync disclosure (content/privacy-airbnb-sync-disclosure)
+
+Area: Website (privacy/compliance)
+
+Status: Built and tested on `content/privacy-airbnb-sync-disclosure` (from `origin/dev` at
+`80bfb57`), committed, not pushed, no PR. Copy/docs only — no migration, no schema change.
+See [DEC-047](HIL_DECISIONS.md).
+
+### Outcome
+Closes UGSR §12 item 4 (`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §9/§9.1), the
+Owner-approved requirement that `/privacy` disclose Airbnb-sourced guest data ingestion
+before any later UGSR phase reaches production.
+
+- `src/app/privacy/page.tsx` §2 "Information We Collect" gains a paragraph disclosing that
+  booking through a third-party platform such as Airbnb means HIL receives and synchronizes
+  reservation details (stay dates, a booking reference, and any guest contact or arrival
+  details provided for the stay) into its own internal stay-management systems, for
+  operational purposes — naming the Philippine Data Privacy Act of 2012 (RA 10173), matching
+  how §3 already references it.
+- §6 "Data Retention" gains a sentence covering the same third-party reservation data under
+  the section's existing retention approach, with the existing contact email for
+  questions/corrections/deletion requests.
+- "Last updated" moves to December 26, 2026.
+- Wording is scoped to what UGSR actually does today (iCal gives dates + reservation
+  reference; contact/arrival details are manual-enrichment-only) — no claim of automated
+  Airbnb email ingestion or automated welcome-message sending, and no internal architecture,
+  table/model names, or SmartLock/PIN detail (§9.2) exposed.
+- Test: a render test (`renderToStaticMarkup`, following `footer-credit.test.ts`'s
+  convention) asserts the page includes the disclosure and the updated date.
+
+### Follow-up / Known gaps
+- Not yet pushed; no PR opened into `dev`.
+- Must be live on production before UGSR Phases 2–4 (Airbnb iCal sync onward) are released
+  to production — those phases remain otherwise unmerged.
+
+---
 
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 2/P03 (feat/ugsr-phase-2-ical)
 
