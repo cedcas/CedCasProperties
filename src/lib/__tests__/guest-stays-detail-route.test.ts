@@ -110,7 +110,7 @@ describe("GET /api/admin/guest-stays/[id]", () => {
     );
     const body = await (await get()).json();
     expect(body.stay.fieldProvenance.guestFirstName.verified).toBe(true);
-    expect(body.stay.credential).toMatchObject({ provider: "manual", status: "assigned", methodLabel: "guest phone last4" });
+    expect(body.stay.credential).toMatchObject({ provider: "manual", status: "assigned", methodLabel: "guest phone last four" });
     expect(JSON.stringify(body)).not.toContain("method:guest_phone_last4");
   });
 });

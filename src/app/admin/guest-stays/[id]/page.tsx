@@ -4,15 +4,11 @@ import { prisma } from "@/lib/prisma";
 import { checkPermission } from "@/lib/admin-permissions";
 import { getHouseForSlug } from "@/lib/property-house-hours";
 import { computeOccupancyStatus, parseFieldProvenance } from "@/lib/guest-stay";
-import { effectiveCredentialStatus } from "@/lib/guest-stay-admin";
+import { effectiveCredentialStatus, credentialMethodLabel } from "@/lib/guest-stay-admin";
+import { todayInManila } from "@/lib/dates";
 import GuestStayAdminEditor from "@/components/admin/GuestStayAdminEditor";
 
 export const dynamic = "force-dynamic";
-
-function credentialMethodLabel(credentialRef: string): string {
-  if (credentialRef.startsWith("method:")) return credentialRef.slice("method:".length).replace(/_/g, " ");
-  return "Vendor reference on file";
-}
 
 export default async function GuestStayDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const permission = await checkPermission("guestStays");
@@ -74,14 +70,23 @@ export default async function GuestStayDetailPage({ params }: { params: Promise<
     fieldProvenance: parseFieldProvenance(row.fieldProvenance),
     lastSyncedFromSourceAt: row.lastSyncedFromSourceAt?.toISOString() ?? null,
     mergedIntoStayId: row.mergedIntoStayId,
-    occupancyStatus: computeOccupancyStatus(row, now),
+    occupancyStatus: computeOccupancyStatus(row, todayInManila(now)),
     syncState: syncState
       ? { lastSyncedAt: syncState.lastSyncedAt?.toISOString() ?? null, lastStatus: syncState.lastStatus, lastError: syncState.lastError }
       : null,
     credential: row.accessCredential
       ? {
           provider: row.accessCredential.provider,
-          status: effectiveCredentialStatus(row.accessCredential, { checkOutDate: row.checkOutDate, actualCheckOutAt: row.actualCheckOutAt }, now),
+          status: effectiveCredentialStatus(
+            row.accessCredential,
+            {
+              checkOutDate: row.checkOutDate,
+              actualCheckOutAt: row.actualCheckOutAt,
+              reservationStatus: row.reservationStatus,
+              mergedIntoStayId: row.mergedIntoStayId,
+            },
+            now
+          ),
           methodLabel: credentialMethodLabel(row.accessCredential.credentialRef),
           assignedAt: row.accessCredential.assignedAt?.toISOString() ?? null,
           revokedAt: row.accessCredential.revokedAt?.toISOString() ?? null,

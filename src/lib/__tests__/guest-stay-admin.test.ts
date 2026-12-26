@@ -205,7 +205,7 @@ describe("planResolveNeedsReview", () => {
     expect(plan.reservationStatus).toBe("confirmed");
     expect(plan.needsReviewReason).toBeNull();
     const prov = JSON.parse(plan.fieldProvenance);
-    expect(prov.reservationStatus).toEqual({ source: "manual", verified: true, verifiedAt: "2026-12-20T00:00:00.000Z", verifiedBy: 3 });
+    expect(prov.reservationStatus).toEqual({ source: "manual", verified: true, verifiedAt: "2026-12-20T00:00:00.000Z", verifiedBy: 3, resolvedStatus: "confirmed" });
   });
 
   it("rejects a HIL-channel stay — status comes from the Booking record", () => {
@@ -358,7 +358,7 @@ describe("validateCredentialRef", () => {
   });
 
   it("accepts a vendor reservation id even with digits, as long as it isn't all-digit", () => {
-    expect(() => validateCredentialRef("vendor-res-8871")).not.toThrow();
+    expect(() => validateCredentialRef("vendor-res-88710")).not.toThrow();
   });
 
   it("rejects an all-digit value (classic PIN/phone shape)", () => {
@@ -368,7 +368,7 @@ describe("validateCredentialRef", () => {
 
   it("rejects a value containing the guest's own phone last-4 digits, but allows an unrelated reference", () => {
     const guestPhone = "+639171234567"; // last 4 = "4567"
-    expect(() => validateCredentialRef("vendor-ref-9911", guestPhone)).not.toThrow();
+    expect(() => validateCredentialRef("vendor-ref-99110", guestPhone)).not.toThrow();
     expect(() => validateCredentialRef("code-4567", guestPhone)).toThrow(GuestStayAdminError);
   });
 

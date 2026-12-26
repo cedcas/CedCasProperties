@@ -6,6 +6,7 @@ import { getIpFromRequest, logAction } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { getHouseForSlug } from "@/lib/property-house-hours";
 import { computeOccupancyStatus, parseFieldProvenance, type ProvenanceField } from "@/lib/guest-stay";
+import { todayInManila } from "@/lib/dates";
 import {
   GuestStayAdminError,
   planAdminGuestDetailsUpdate,
@@ -13,6 +14,8 @@ import {
   planMergeGuestStay,
   validateMerge,
   effectiveCredentialStatus,
+  credentialMethodLabel,
+  parseAdminActualTime,
 } from "@/lib/guest-stay-admin";
 
 export const dynamic = "force-dynamic";
@@ -29,15 +32,9 @@ const DETAIL_INCLUDE = {
 
 type DetailRow = Prisma.GuestStayGetPayload<{ include: typeof DETAIL_INCLUDE }>;
 
-function credentialMethodLabel(credentialRef: string): string {
-  if (credentialRef.startsWith("method:")) {
-    return credentialRef.slice("method:".length).replace(/_/g, " ");
-  }
-  return "Vendor reference on file";
-}
-
 async function toDetail(row: DetailRow) {
-  const today = new Date();
+  const now = new Date();
+  const today = todayInManila(now);
   const syncState = row.propertyId
     ? await prisma.externalCalendarSyncState.findUnique({
         where: { propertyId: row.propertyId },
@@ -50,8 +47,13 @@ async function toDetail(row: DetailRow) {
         provider: row.accessCredential.provider,
         status: effectiveCredentialStatus(
           row.accessCredential,
-          { checkOutDate: row.checkOutDate, actualCheckOutAt: row.actualCheckOutAt },
-          today
+          {
+            checkOutDate: row.checkOutDate,
+            actualCheckOutAt: row.actualCheckOutAt,
+            reservationStatus: row.reservationStatus,
+            mergedIntoStayId: row.mergedIntoStayId,
+          },
+          now
         ),
         methodLabel: credentialMethodLabel(row.accessCredential.credentialRef),
         assignedAt: row.accessCredential.assignedAt,
@@ -147,9 +149,28 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const existing = await prisma.guestStay.findUnique({ where: { id } });
     if (!existing) return NextResponse.json({ error: "Guest stay not found." }, { status: 404 });
 
+    // Review fix: a merged-away stay is read-only (the UI says so; enforce it server-side).
+    if (
+      existing.mergedIntoStayId !== null &&
+      ["updateDetails", "welcomeMessage", "actualTimes", "resolve"].includes(String(body.action))
+    ) {
+      return NextResponse.json(
+        { error: "This stay was merged into another stay and is read-only.", code: "merged_away" },
+        { status: 400 }
+      );
+    }
+
     if (body.action === "updateDetails") {
       // Never accept a client-supplied fieldProvenance or sourceChannel/status override —
       // only the allow-listed contact fields below are ever read from the body.
+      if (body.unverifyFields !== undefined) {
+        if (!Array.isArray(body.unverifyFields) || body.unverifyFields.some((f) => typeof f !== "string")) {
+          return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+        }
+      }
+      if (body.guestCount !== undefined && body.guestCount !== null && typeof body.guestCount !== "number") {
+        return NextResponse.json({ error: "Guest count must be a whole number between 1 and 50." }, { status: 400 });
+      }
       const plan = planAdminGuestDetailsUpdate(
         existing,
         {
@@ -179,7 +200,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     if (body.action === "welcomeMessage") {
-      const welcomeMessage = typeof body.welcomeMessage === "string" ? body.welcomeMessage.slice(0, 2000) : null;
+      if (body.welcomeMessage !== null && typeof body.welcomeMessage !== "string") {
+        return NextResponse.json({ error: "Welcome message must be text." }, { status: 400 });
+      }
+      const welcomeMessage =
+        typeof body.welcomeMessage === "string" && body.welcomeMessage.trim() ? body.welcomeMessage.slice(0, 2000) : null;
       await prisma.guestStay.update({ where: { id }, data: { welcomeMessage } });
       await logAction({
         actor: permission.actor.name,
@@ -196,14 +221,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     if (body.action === "actualTimes") {
       const data: { actualCheckInAt?: Date | null; actualCheckOutAt?: Date | null } = {};
-      if (Object.prototype.hasOwnProperty.call(body, "actualCheckInAt")) {
-        data.actualCheckInAt = body.actualCheckInAt ? new Date(body.actualCheckInAt as string) : null;
-      }
-      if (Object.prototype.hasOwnProperty.call(body, "actualCheckOutAt")) {
-        data.actualCheckOutAt = body.actualCheckOutAt ? new Date(body.actualCheckOutAt as string) : null;
-      }
-      for (const v of Object.values(data)) {
-        if (v && isNaN(v.getTime())) return NextResponse.json({ error: "Invalid date." }, { status: 400 });
+      for (const key of ["actualCheckInAt", "actualCheckOutAt"] as const) {
+        if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
+        const raw = body[key];
+        if (raw === null || raw === "") {
+          data[key] = null;
+          continue;
+        }
+        // datetime-local values are Asia/Manila wall-clock time (review fix).
+        const parsed = typeof raw === "string" ? parseAdminActualTime(raw) : null;
+        if (!parsed) return NextResponse.json({ error: "Invalid date." }, { status: 400 });
+        data[key] = parsed;
       }
       await prisma.guestStay.update({ where: { id }, data });
       await logAction({
@@ -245,9 +273,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (!Number.isInteger(survivorId) || survivorId < 1) {
         return NextResponse.json({ error: "A surviving stay is required." }, { status: 400 });
       }
-      const survivor = await prisma.guestStay.findUnique({ where: { id: survivorId }, select: { id: true, mergedIntoStayId: true } });
+      const survivor = await prisma.guestStay.findUnique({
+        where: { id: survivorId },
+        select: { id: true, mergedIntoStayId: true, propertyId: true },
+      });
       if (!survivor) return NextResponse.json({ error: "Surviving stay not found." }, { status: 404 });
-      validateMerge({ id: existing.id, mergedIntoStayId: existing.mergedIntoStayId }, survivor);
+      validateMerge(
+        { id: existing.id, mergedIntoStayId: existing.mergedIntoStayId, propertyId: existing.propertyId },
+        survivor
+      );
 
       const plan = planMergeGuestStay(existing, survivor.id, permission.actor.id);
       await prisma.$transaction(async (tx) => {

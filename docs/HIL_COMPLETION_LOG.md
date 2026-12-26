@@ -10,7 +10,7 @@ Area: Website
 
 Status: Built and tested on `feat/ugsr-phase-3-admin` (from `origin/dev` at `578cb64`,
 after Phase 0.5+1/P02 and Phase 2/P03 merged). **One additive migration — not applied to
-any database. Not yet committed/pushed, no PR.** See [DEC-045](HIL_DECISIONS.md) addendum.
+any database.** Review follow-up fixes applied (see below). See [DEC-045](HIL_DECISIONS.md) addendum.
 
 ### Outcome
 Implements Phase 3 of the Owner-approved UGSR specification
@@ -85,8 +85,31 @@ the guest-stay list/detail/create screens, and every admin write action §6.3 ca
 - `npm run test:migrations` could not be run in this sandbox (needs a loopback MariaDB
   server; none is available here) — `npx prisma validate` and `npx prisma generate` passed
   offline instead.
+- **Review follow-up fixes (Dec 26, 2026, applied directly with Owner authorization after
+  Claude Code hit its spend limit):**
+  - *Revival after removal:* the `reservationStatus` lock now records `resolvedStatus`
+    (`confirmed`/`cancelled`). A locked row that is `cancelled` is kept cancelled on revival
+    only if an admin explicitly cancelled it (resolve → cancelled, or a merge). A row
+    cancelled by the system because its event was removed — even if an admin had earlier
+    resolved it to `confirmed` — is restored on revival exactly as Phase 2 does.
+  - *Detail occupancy* uses Manila "today" (`todayInManila()`), like the list.
+  - *Merged-away stays* are read-only server-side: `updateDetails`, `welcomeMessage`,
+    `actualTimes` and `resolve` return 400.
+  - *Validation:* non-string text fields, non-string manual-stay dates, and non-string/non-null
+    `welcomeMessage`/actual-time values return 400; `unverifyFields` is limited to the
+    editable contact/code fields (never the `reservationStatus` lock or dates); a merge
+    requires both stays on the same listing; `provider` is validated like a reference.
+  - *`credentialRef`/`provider` rule tightened:* any standalone run of exactly 4 digits is
+    rejected (e.g. `pin:1234`), even with no phone on file; 5+ digit runs inside vendor ids
+    and `method:guest_phone_last4` remain allowed. The detail method label never displays
+    digits (`method:guest_phone_last4` → "guest phone last four").
+  - *Cancelled or merged-away stays* show their credential as `revoked` (computed on read).
+  - *Actual check-in/out times* are displayed and parsed as Asia/Manila wall-clock time
+    (zoned ISO strings are still accepted as absolute instants).
+  - Tests: `src/lib/__tests__/guest-stays-review-fixes.test.ts`.
 
 ---
+
 
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 2/P03 (feat/ugsr-phase-2-ical)
 

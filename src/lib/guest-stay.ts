@@ -127,6 +127,13 @@ export interface FieldProvenanceEntry {
   verified: boolean;
   verifiedAt?: string;
   verifiedBy?: number;
+  /**
+   * Phase 3 review fix: only on the `reservationStatus` entry — the status the admin
+   * explicitly resolved/merged the stay to ("confirmed" | "cancelled"). Lets the iCal sync
+   * tell an admin cancellation (stays cancelled on revival) apart from a system
+   * cancellation caused by the calendar event being removed (restored on revival).
+   */
+  resolvedStatus?: string;
 }
 
 export type ProvenanceField =
@@ -463,11 +470,23 @@ export function planGuestStayFromExternalEvent(
   // still wins — that path is `planGuestStayCancellationFromRemovedExternalEvent`, a
   // separate function this lock does not touch.
   const statusLocked = existing !== null && existingProvenance.reservationStatus?.verified === true;
+  // Review fix: a lock only pins a CANCELLED row when an admin explicitly cancelled it
+  // (resolve → cancelled, or a merge). A row cancelled by the system because its calendar
+  // event was removed — even if an admin had earlier resolved it to confirmed — is restored
+  // on revival exactly as Phase 2 does. A legacy lock without `resolvedStatus` on a
+  // cancelled row is treated as a system cancellation (Phase 3 is not deployed anywhere,
+  // so no such rows exist).
+  const adminCancelledWhileLocked =
+    statusLocked &&
+    existing !== null &&
+    existing.reservationStatus === "cancelled" &&
+    existingProvenance.reservationStatus?.resolvedStatus === "cancelled";
+  const statusPinned = statusLocked && (existing?.reservationStatus !== "cancelled" || adminCancelledWhileLocked);
 
   if (classification.kind === "owner_block") {
     if (!existing || existing.reservationStatus === "cancelled") return { action: "none" };
-    const reservationStatus = statusLocked ? existing.reservationStatus : "needs_review";
-    const needsReviewReason = statusLocked
+    const reservationStatus = statusPinned ? existing.reservationStatus : "needs_review";
+    const needsReviewReason = statusPinned
       ? existing.needsReviewReason
       : "Calendar event changed to a recognized owner/maintenance block";
     const datesChanged =
@@ -530,7 +549,7 @@ export function planGuestStayFromExternalEvent(
   // Phase 3 (P04): an admin's resolved status (see `statusLocked` above) overrides
   // whatever this run's classification/ambiguity context would otherwise compute, for an
   // EXISTING row only — there is nothing to lock on first creation.
-  if (statusLocked && existing) {
+  if (statusPinned && existing) {
     reservationStatus = existing.reservationStatus;
     needsReviewReason = existing.needsReviewReason;
   }

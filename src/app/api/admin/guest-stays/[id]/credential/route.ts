@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { checkPermission, permissionDenied } from "@/lib/admin-permissions";
 import { getIpFromRequest, logAction } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
-import { GuestStayAdminError, canAssignCredential, validateCredentialRef } from "@/lib/guest-stay-admin";
+import { GuestStayAdminError, canAssignCredential, validateCredentialRef, validateCredentialProvider } from "@/lib/guest-stay-admin";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +51,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const credentialRef = typeof body.credentialRef === "string" ? body.credentialRef : "";
     validateCredentialRef(credentialRef, stay.guestPhone);
-    const provider = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim().slice(0, 64) : "manual";
+    if (body.provider !== undefined && body.provider !== null && typeof body.provider !== "string") {
+      return NextResponse.json({ error: "Invalid provider." }, { status: 400 });
+    }
+    const provider = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim() : "manual";
+    validateCredentialProvider(provider, stay.guestPhone);
 
     const now = new Date();
     await prisma.$transaction([

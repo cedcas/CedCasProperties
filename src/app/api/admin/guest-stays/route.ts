@@ -154,8 +154,14 @@ export async function POST(req: NextRequest) {
     const property = await prisma.property.findUnique({ where: { id: propertyId }, select: { id: true, name: true } });
     if (!property) return NextResponse.json({ error: "Property not found." }, { status: 404 });
 
-    const checkInDate = body.checkInDate as string;
-    const checkOutDate = body.checkOutDate as string;
+    if (typeof body.checkInDate !== "string" || typeof body.checkOutDate !== "string") {
+      return NextResponse.json({ error: "Enter valid check-in and check-out dates." }, { status: 400 });
+    }
+    if (body.guestCount !== undefined && body.guestCount !== null && typeof body.guestCount !== "number") {
+      return NextResponse.json({ error: "Guest count must be a whole number between 1 and 50." }, { status: 400 });
+    }
+    const checkInDate = body.checkInDate;
+    const checkOutDate = body.checkOutDate;
 
     const candidates = await prisma.guestStay.findMany({
       where: { propertyId, reservationStatus: { not: "cancelled" }, mergedIntoStayId: null },

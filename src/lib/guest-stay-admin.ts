@@ -14,7 +14,7 @@
  */
 
 import { toUtcMidnight } from "@/lib/dates";
-import { getHouseForSlug, checkOutInstant, type HouseCode } from "@/lib/property-house-hours";
+import { getHouseForSlug, checkOutInstant, MANILA_UTC_OFFSET_HOURS, type HouseCode } from "@/lib/property-house-hours";
 import {
   computeOccupancyStatus,
   computeDataCompleteness,
@@ -172,6 +172,21 @@ export interface AdminGuestDetailsPlan extends GuestStayContactFields {
 
 const MAX_TEXT_FIELD_LENGTH = 191;
 
+const TEXT_FIELD_LABELS = [
+  ["guestFirstName", "First name"],
+  ["guestLastName", "Last name"],
+  ["guestPhone", "Phone"],
+  ["guestEmail", "Email"],
+  ["externalReservationCode", "Reservation code"],
+] as const;
+
+/** Review fix: text fields must be a string, null, or absent — never an object/number/array. */
+export function validateTextFieldType(value: unknown, label: string): void {
+  if (value !== undefined && value !== null && typeof value !== "string") {
+    throw new GuestStayAdminError(`${label} must be text.`, 400, "invalid_field");
+  }
+}
+
 function validateTextField(value: string | null | undefined, label: string): void {
   if (value != null && value.length > MAX_TEXT_FIELD_LENGTH) {
     throw new GuestStayAdminError(`${label} is too long.`, 400, "invalid_field");
@@ -193,6 +208,9 @@ export function planAdminGuestDetailsUpdate(
   actorId: number,
   now: Date = new Date()
 ): AdminGuestDetailsPlan {
+  for (const [field, label] of TEXT_FIELD_LABELS) {
+    validateTextFieldType((input as Record<string, unknown>)[field], label);
+  }
   validateTextField(input.guestFirstName, "First name");
   validateTextField(input.guestLastName, "Last name");
   validateTextField(input.guestPhone, "Phone");
@@ -229,6 +247,11 @@ export function planAdminGuestDetailsUpdate(
   }
 
   for (const field of input.unverifyFields ?? []) {
+    // Review fix: only the editable contact/code fields can be un-verified. Never the
+    // `reservationStatus` lock (an admin resolution) or date provenance.
+    if (!(EDITABLE as readonly string[]).includes(field)) {
+      throw new GuestStayAdminError("That field cannot be un-verified.", 400, "invalid_unverify_field");
+    }
     delete provenance[field];
   }
 
@@ -298,7 +321,13 @@ export function planResolveNeedsReview(
   }
 
   const provenance = parseFieldProvenance(existing.fieldProvenance);
-  provenance.reservationStatus = { source: "manual", verified: true, verifiedAt: now.toISOString(), verifiedBy: actorId };
+  provenance.reservationStatus = {
+    source: "manual",
+    verified: true,
+    verifiedAt: now.toISOString(),
+    verifiedBy: actorId,
+    resolvedStatus: resolution,
+  };
 
   return {
     reservationStatus: resolution,
@@ -312,6 +341,8 @@ export function planResolveNeedsReview(
 export interface MergeCandidate {
   id: number;
   mergedIntoStayId: number | null;
+  /** Review fix: a duplicate can only be merged into a survivor on the same listing. */
+  propertyId?: number;
 }
 
 /** Validates a merge request against both loaded rows. Throws on any unsafe combination. */
@@ -321,6 +352,17 @@ export function validateMerge(duplicate: MergeCandidate, survivor: MergeCandidat
   }
   if (duplicate.mergedIntoStayId !== null) {
     throw new GuestStayAdminError("This stay has already been merged into another stay.", 400, "already_merged");
+  }
+  if (
+    duplicate.propertyId !== undefined &&
+    survivor.propertyId !== undefined &&
+    duplicate.propertyId !== survivor.propertyId
+  ) {
+    throw new GuestStayAdminError(
+      "Both stays must be on the same listing to be merged.",
+      400,
+      "merge_property_mismatch"
+    );
   }
   if (survivor.mergedIntoStayId !== null) {
     throw new GuestStayAdminError(
@@ -354,7 +396,13 @@ export function planMergeGuestStay(
   now: Date = new Date()
 ): MergeGuestStayPlan {
   const provenance = parseFieldProvenance(duplicate.fieldProvenance);
-  provenance.reservationStatus = { source: "manual", verified: true, verifiedAt: now.toISOString(), verifiedBy: actorId };
+  provenance.reservationStatus = {
+    source: "manual",
+    verified: true,
+    verifiedAt: now.toISOString(),
+    verifiedBy: actorId,
+    resolvedStatus: "cancelled",
+  };
   return {
     reservationStatus: "cancelled",
     needsReviewReason: null,
@@ -427,6 +475,9 @@ export function planManualGuestStayCreate(
   }
   if (input.guestCount != null && (!Number.isInteger(input.guestCount) || input.guestCount < 1 || input.guestCount > 50)) {
     throw new GuestStayAdminError("Guest count must be a whole number between 1 and 50.", 400, "invalid_guest_count");
+  }
+  for (const [field, label] of TEXT_FIELD_LABELS) {
+    validateTextFieldType((input as unknown as Record<string, unknown>)[field], label);
   }
   validateTextField(input.guestFirstName, "First name");
   validateTextField(input.guestLastName, "Last name");
@@ -537,10 +588,17 @@ export type EffectiveCredentialStatus = "unassigned" | "pending" | "assigned" | 
  */
 export function effectiveCredentialStatus(
   credential: { status: string },
-  stay: { checkOutDate: Date | null; actualCheckOutAt: Date | null },
+  stay: {
+    checkOutDate: Date | null;
+    actualCheckOutAt: Date | null;
+    /** Review fix: a cancelled or merged-away stay never shows an active credential. */
+    reservationStatus?: string;
+    mergedIntoStayId?: number | null;
+  },
   now: Date
 ): EffectiveCredentialStatus {
   if (credential.status === "revoked") return "revoked";
+  if (stay.reservationStatus === "cancelled" || (stay.mergedIntoStayId ?? null) !== null) return "revoked";
   if (credential.status !== "assigned" && credential.status !== "pending") {
     return credential.status as EffectiveCredentialStatus;
   }
@@ -576,6 +634,13 @@ export function validateCredentialRef(ref: string, guestPhone?: string | null): 
       "invalid_credential_ref"
     );
   }
+  if (STANDALONE_FOUR_DIGITS.test(trimmed)) {
+    throw new GuestStayAdminError(
+      "Credential reference cannot contain a 4-digit code — it must be a reference, never a PIN.",
+      400,
+      "invalid_credential_ref_pin_like"
+    );
+  }
   if (/^\d+$/.test(trimmed)) {
     throw new GuestStayAdminError(
       "Credential reference cannot be all digits — it must be a reference, never a PIN or phone number.",
@@ -593,4 +658,80 @@ export function validateCredentialRef(ref: string, guestPhone?: string | null): 
       );
     }
   }
+}
+
+/**
+ * Review fix: a standalone run of exactly 4 digits (bounded by non-digits or the string
+ * ends) is the shape of the operational SmartLock code, so it is rejected in
+ * `credentialRef` and `provider` even when the stay has no phone on file. Longer runs
+ * (5+ digits) inside vendor ids stay allowed.
+ */
+const STANDALONE_FOUR_DIGITS = /(?:^|\D)\d{4}(?:\D|$)/;
+
+/**
+ * Validates the credential `provider` the same way as `credentialRef` — it is stored and
+ * written to AdminLog metadata, so it must never carry a PIN or phone digits.
+ */
+export function validateCredentialProvider(provider: string, guestPhone?: string | null): void {
+  if (provider.length > 64) {
+    throw new GuestStayAdminError("Provider is too long.", 400, "invalid_provider");
+  }
+  try {
+    validateCredentialRef(provider, guestPhone);
+  } catch (err) {
+    if (err instanceof GuestStayAdminError) {
+      throw new GuestStayAdminError("Provider must be a short label, never a PIN or phone number.", 400, "invalid_provider");
+    }
+    throw err;
+  }
+}
+
+/**
+ * Display label for a stored credential reference. Never shows the reference itself unless
+ * it is a `method:` label, and never shows digits even then.
+ */
+export function credentialMethodLabel(credentialRef: string): string {
+  if (credentialRef.startsWith("method:")) {
+    const label = credentialRef.slice("method:".length).replace(/_/g, " ");
+    if (!/\d/.test(label)) return label;
+    // Known operational method: spell the digit out so the label never displays digits.
+    if (credentialRef === "method:guest_phone_last4") return "guest phone last four";
+    return "Manual method on file";
+  }
+  return "Vendor reference on file";
+}
+
+/**
+ * Review fix (Asia/Manila wall clock for admin-recorded actual times).
+ * Formats a stored UTC instant as a `datetime-local` value in Manila wall-clock time.
+ */
+export function toManilaDatetimeLocalValue(instant: Date | string | null): string {
+  if (!instant) return "";
+  const d = typeof instant === "string" ? new Date(instant) : instant;
+  if (isNaN(d.getTime())) return "";
+  return new Date(d.getTime() + MANILA_UTC_OFFSET_HOURS * 3_600_000).toISOString().slice(0, 16);
+}
+
+/**
+ * Parses an admin-submitted actual check-in/out value into a UTC instant.
+ * - `YYYY-MM-DDTHH:mm` (datetime-local, optional seconds) is Manila wall-clock time.
+ * - An ISO string with an explicit zone (`Z` or `±HH:mm`) is an absolute instant.
+ * Returns null for anything else.
+ */
+export function parseAdminActualTime(value: string): Date | null {
+  const local = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
+  if (local) {
+    const [, y, mo, d, h, mi, s] = local;
+    const ms = Date.UTC(+y, +mo - 1, +d, +h - MANILA_UTC_OFFSET_HOURS, +mi, s ? +s : 0);
+    const parsed = new Date(ms);
+    // Reject overflow dates such as 2026-02-31.
+    const back = new Date(ms + MANILA_UTC_OFFSET_HOURS * 3_600_000).toISOString();
+    if (!back.startsWith(`${y}-${mo}-${d}T${h}:${mi}`)) return null;
+    return parsed;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    const parsed = new Date(value);
+    return isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
 }

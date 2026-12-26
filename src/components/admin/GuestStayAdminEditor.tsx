@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toManilaDatetimeLocalValue } from "@/lib/guest-stay-admin";
 
 export interface ProvenanceEntry {
   source: string;
@@ -69,8 +70,9 @@ export default function GuestStayAdminEditor({ stay }: { stay: GuestStayDetail }
     externalReservationCode: stay.externalReservationCode ?? "",
   });
   const [welcomeMessage, setWelcomeMessage] = useState(stay.welcomeMessage ?? "");
-  const [actualCheckInAt, setActualCheckInAt] = useState(stay.actualCheckInAt?.slice(0, 16) ?? "");
-  const [actualCheckOutAt, setActualCheckOutAt] = useState(stay.actualCheckOutAt?.slice(0, 16) ?? "");
+  // Stored instants are shown as Asia/Manila wall-clock time; the API parses them back as Manila.
+  const [actualCheckInAt, setActualCheckInAt] = useState(toManilaDatetimeLocalValue(stay.actualCheckInAt));
+  const [actualCheckOutAt, setActualCheckOutAt] = useState(toManilaDatetimeLocalValue(stay.actualCheckOutAt));
   const [survivorId, setSurvivorId] = useState("");
   const [credentialRef, setCredentialRef] = useState("");
 
