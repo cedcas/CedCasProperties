@@ -572,6 +572,9 @@ model AdminPermission {
   promoCodes     Boolean   @default(false)
   logs           Boolean   @default(false)
   userManagement Boolean   @default(false)
+  // UGSR Phase 3 (P04), Dec 2026 — gates every /admin/guest-stays route and page, and
+  // lock-credential actions (same module, §12 item 6 of the UGSR spec).
+  guestStays     Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 }

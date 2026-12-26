@@ -1,6 +1,6 @@
 # HIL Feature Spec — Unified Guest Stay Registry (UGSR)
 
-**Status:** **Approved Planning Specification (Dec 26, 2026).** The Owner accepted all 14 recommended §12 decisions on Dec 26, 2026. Phase 0.5 and Phase 1 (P02) are implemented and merged (DEC-045). **Phase 2 (P03) — Airbnb iCal integration — is implemented on branch `feat/ugsr-phase-2-ical`, not yet merged**: see the Phase 2 findings notes under §4 and §5.1 below. Every remaining implementation phase still requires the Owner's go-ahead, and every migration still follows the standard dev → Owner approval → production sequence (DEC-026). Approving this specification does not authorize code, migrations, vendor setup or deploys.
+**Status:** **Approved Planning Specification (Dec 26, 2026).** The Owner accepted all 14 recommended §12 decisions on Dec 26, 2026. Phase 0.5 and Phase 1 (P02) are implemented and merged (DEC-045). Phase 2 (P03) — Airbnb iCal integration — is implemented on branch `feat/ugsr-phase-2-ical`, not yet merged: see the Phase 2 findings notes under §4 and §5.1 below. **Phase 3 (P04) — the admin interface — is implemented on branch `feat/ugsr-phase-3-admin`, not yet merged, and its one additive migration (`AdminPermission.guestStays`) is not yet applied to any database**: see the Phase 3 implementation notes under §6 below. Every remaining implementation phase still requires the Owner's go-ahead, and every migration still follows the standard dev → Owner approval → production sequence (DEC-026). Approving this specification does not authorize code, migrations, vendor setup or deploys.
 **Estimate:** ~8.5–10.5 development sessions through MVP (Phases 0.5–4, P02–P05); +3–4 sessions for post-MVP email enrichment (Phase 5, P06). See §10.
 **Date:** 2026-12-26
 **Base commit:** `23365d5` (branch `docs/ugsr-plan`, worktree `ugsr-plan`)
@@ -466,6 +466,44 @@ Every field renders with a small provenance indicator driven by `fieldProvenance
 
 Manual enrichment remains available on this screen permanently, including after P06 ships (per the explicit requirement) — P06 only adds a second *writer* of the same merge functions, it never removes the admin path.
 
+### 6.4 Phase 3 (P04) implementation notes (Dec 26, 2026, branch `feat/ugsr-phase-3-admin`, not yet merged)
+
+Implemented substantially as recommended above, with these choices recorded (see
+[DEC-045](../HIL_DECISIONS.md) addendum for the full writeup):
+
+- **Resolution stickiness, fixing a real gap this phase found:** §5.3's "ambiguity flag is
+  a one-way door" protection only covered the *duplicate* `needs_review` cause. An admin's
+  resolution of an *owner-block* or *unclassified-summary* `needs_review` row had no such
+  protection in the shipped Phase 2 code and would have been silently recomputed by the
+  very next sync. Fixed by generalizing the same mechanism: a `reservationStatus` field
+  now participates in `fieldProvenance` the same way a contact field does — an admin
+  resolve or merge action sets `{ verified: true, ... }` on it, and
+  `planGuestStayFromExternalEvent()` (`src/lib/guest-stay.ts`) now checks that lock before
+  recomputing `reservationStatus`/`needsReviewReason` for an existing row. A genuinely new
+  source fact (the event being removed) still wins, since that path is the separate
+  `planGuestStayCancellationFromRemovedExternalEvent()`, untouched by this lock — "event
+  removed → cancelled" stays correct.
+- **Resolving `needs_review` is restricted to non-`hil` stays** — a HIL direct booking's
+  status is derived fresh from `Booking.status` on every sync with no lock of its own;
+  correcting it goes through the Bookings/amend screen instead.
+- **Credential grace period: 2 hours** past the house's noon checkout instant — the spec
+  above asked for "a short grace period" without naming one; a named constant
+  (`CREDENTIAL_GRACE_PERIOD_HOURS`, `src/lib/guest-stay-admin.ts`), not inlined.
+- **`credentialRef` validation rule**: reject if the whole value is digits-only, or if it
+  contains the guest's own phone's last-4 digits as a standalone run; otherwise accept
+  (bounded length, safe charset). Deliberately not a blanket "any 4+ digit run" rule, since
+  that would also reject ordinary vendor reservation/credential ids with legitimate long
+  digit runs — one of this section's own examples. The `"method:guest_phone_last4"`
+  convention passes.
+- **Manual stay default status: `confirmed`** — an overlap with an existing, non-cancelled,
+  non-merged-away stay on the same property always forces `needs_review` instead, never an
+  automatic merge.
+- **Merge never copies contact fields from the duplicate onto the survivor** — the "if
+  safe" carve-out above was judged not safe to improvise (whose provenance would a copied
+  field carry?); left to a manual edit on the survivor instead.
+- A cancel-resolution or a merge both revoke the stay's active credential in the same
+  database transaction as the status write.
+
 ---
 
 ## 7. Secure API contract
@@ -671,7 +709,7 @@ Every phase below that adds or changes `prisma/schema.prisma` ships an **additiv
 | 0.5 | — (preparatory) | Extract the duplicated DEC-042 check-in/checkout time constants into one shared module, refactor Haven's 3 existing enforcement layers to import from it (§12 item 11) | No | 0.5 |
 | 1 | P02 | `GuestStay` + `GuestStayAccessCredential` schema design finalization, migration, base service-layer CRUD, sync hooks wired into `commitAmendment()`'s transaction and the booking-creation/confirmation path, unit tests | Yes (additive) | 2 |
 | 2 | P03 | Airbnb iCal integration: classification heuristic (prerequisite: inspect sanitized real payloads from HIL's existing configured property iCal feeds, §5.1), `guest-stay-sync.ts` hooked into `external-calendar-sync.ts`'s existing upsert step, idempotent upsert/retire, duplicate-prevention heuristic, shared-inventory-awareness tests, ambiguous-flagging | No new tables (uses Phase 1's) | 2–3 |
-| 3 | P04 | Admin: `guestStays` permission module, list views (7 filters on one table), detail/edit screen, lock-credential admin action, `AdminLog` wiring, "resolve duplicate" action | Yes (additive: `AdminPermission.guestStays` column) | 2–3 |
+| 3 | P04 | Admin: `guestStays` permission module, list views (7 filters on one table), detail/edit screen, lock-credential admin action, `AdminLog` wiring, "resolve duplicate" action — **implemented on `feat/ugsr-phase-3-admin`, Dec 26, 2026, not yet merged; see §6.4** | Yes (additive: `AdminPermission.guestStays` column — migration `20261226130000_add_admin_permission_guest_stays`, **not applied to any database**) | 2–3 |
 | 4 | P05 | Secure API: `ApiClient`/`ApiClientProperty`/`ApiAccessLog` migration, auth middleware, minimal-payload endpoint, rate limiting, error handling, docs — **completes the MVP** | Yes (additive) | 2 |
 | 5 | P06 | Post-MVP, **prerequisite: real Airbnb confirmation/modification/cancellation emails plus a dedicated forwarding mailbox** (a non-code blocker, not a session count): dedicated mailbox + poller, classifier, extractor, matcher, precedence/merge, dedupe, audit | Yes (additive: `ProcessedAirbnbEmail`, `AdminLog.actorRole` extension) | 3–4 |
 

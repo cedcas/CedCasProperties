@@ -4,6 +4,90 @@
 
 ---
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 3/P04 (feat/ugsr-phase-3-admin)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-3-admin` (from `origin/dev` at `578cb64`,
+after Phase 0.5+1/P02 and Phase 2/P03 merged). **One additive migration — not applied to
+any database. Not yet committed/pushed, no PR.** See [DEC-045](HIL_DECISIONS.md) addendum.
+
+### Outcome
+Implements Phase 3 of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`) — the admin interface: permissions,
+the guest-stay list/detail/create screens, and every admin write action §6.3 calls for.
+
+- **Migration** `prisma/migrations/20261226130000_add_admin_permission_guest_stays/`:
+  `AdminPermission.guestStays Boolean @default(false)` — the only schema change, additive
+  only. `AdminLog.module` needed no migration (already a free string); `"guestStays"` added
+  to its documented-known-values union in `src/lib/log.ts`.
+- **Permissions**: `PermissionModule` (`src/lib/admin-permissions.ts`) gains `"guestStays"`.
+  Every new route calls `checkPermission("guestStays")`/`permissionDenied()` first, exactly
+  like every existing admin route. `/admin/users`'s `UsersClient.tsx` gained a "Guest
+  Stays" toggle; both users API routes persist it the same way as `promoCodes`.
+- **`src/lib/guest-stay-admin.ts`** (new, pure — no Prisma, same testing posture as
+  `guest-stay.ts`): the 7 list-view membership tests (`matchesGuestStayView`) plus
+  `filterGuestStays()` for the house/channel/status/date-range secondary filters; the
+  admin-guest-detail merge function (`planAdminGuestDetailsUpdate` — never accepts a
+  client-supplied `fieldProvenance`, same DEC-015 precedent as `Property.pricingNotes`);
+  `planResolveNeedsReview`/`validateMerge`/`planMergeGuestStay` for reconciliation; manual
+  stay creation (`planManualGuestStayCreate` — both source FKs null, an overlap always
+  forces `needs_review`, never auto-merged); and the access-credential functions
+  (`validateCredentialRef`, `canAssignCredential`, `effectiveCredentialStatus`,
+  `credentialValidityEnd`).
+- **Fixed a real Phase 2 gap found while implementing this phase:** the existing sync
+  planner only protected a *duplicate-ambiguity* `needs_review` flag from being recomputed
+  by the next iCal sync — an admin's resolution for the *owner-block* or
+  *unclassified-summary* causes had no such protection and would have been silently
+  flipped back. Generalized the mechanism: `ProvenanceField` gained `"reservationStatus"`,
+  and `planGuestStayFromExternalEvent()` (`src/lib/guest-stay.ts`) now checks
+  `fieldProvenance.reservationStatus.verified` before recomputing status/reason for an
+  existing row — dates and the reservation code still merge-update normally, and "event
+  removed → cancelled" (a separate function) is untouched. All 107 pre-existing Phase 1/2
+  tests pass unmodified; new coverage in
+  `src/lib/__tests__/guest-stay-resolution-sticky.test.ts`.
+- **API routes**: `GET/POST /api/admin/guest-stays` (list with 7-view/house/channel/status/
+  date filters + per-view counts; create a manual stay); `GET/PATCH /api/admin/guest-stays/[id]`
+  (detail; `updateDetails`/`welcomeMessage`/`actualTimes`/`resolve`/`merge` actions, each
+  exactly one `AdminLog` row, `module: "guestStays"`, never PII in metadata);
+  `POST/DELETE /api/admin/guest-stays/[id]/credential` (assign/revoke — writes only
+  `GuestStayAccessCredential` + `lockAssignmentStatus`, never mixed into the guest-details
+  route; `credentialRef` never echoed, logged, or returned in the list response).
+- **Admin UI**: `/admin/guest-stays` (server-rendered tabs/filters + table, house/channel/
+  status/date filters as a GET form), `/admin/guest-stays/[id]` (`GuestStayAdminEditor.tsx`
+  — per-field provenance badges, resolve/merge actions, welcome message, actual
+  check-in/out, credential assign/revoke), `/admin/guest-stays/new` (manual-stay form,
+  explicit "does not block the calendar" notice). All three pages check
+  `checkPermission("guestStays")` server-side (not just the `/admin` login middleware) and
+  show an access-denied message with no stay data loaded for a manager without the
+  permission. New "Guest Stays" sidebar entry.
+- **Access-credential design choices**: 2-hour grace period past the house's noon checkout
+  instant (`CREDENTIAL_GRACE_PERIOD_HOURS`); `credentialRef` rejected only if all-digits or
+  containing the guest's own phone's last-4 digits (not a blanket "4+ digit run" rule, which
+  would also reject legitimate vendor ids); a cancel or merge revokes the active credential
+  in the same transaction; expiry is computed on read, never by a cron.
+- **One-way invariant preserved**: `guest-stay-admin.ts` and the new admin routes are never
+  imported by `availability.ts`, `booking-amendment.ts`, or `external-calendar-sync.ts` —
+  a new explicit assertion added to
+  `src/lib/__tests__/guest-stay-one-way-invariant.test.ts`.
+- Test coverage: `guest-stay-admin.test.ts` (55), `guest-stay-resolution-sticky.test.ts`
+  (6), `guest-stays-list-create-route.test.ts` (12), `guest-stays-detail-route.test.ts`
+  (20), `guest-stays-credential-route.test.ts` (13), `guest-stays-users-permission.test.ts`
+  (4) — auth (401/403/200 for admin/manager-with/manager-without), the 7 views against a
+  seeded mixed-status dataset, merged-away exclusion, manual-stay creation and overlap
+  flagging, provenance-merge and client-supplied-provenance rejection, resolve/merge
+  validation and audit logging, credential validation/eligibility/expiry/no-PII-in-logs.
+
+### Deferred / not done
+- Phase 4/P05 (the external, hardware-independent API) is out of scope for this PR.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is required before any UGSR phase reaches production.
+- `npm run test:migrations` could not be run in this sandbox (needs a loopback MariaDB
+  server; none is available here) — `npx prisma validate` and `npx prisma generate` passed
+  offline instead.
+
+---
+
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 2/P03 (feat/ugsr-phase-2-ical)
 
 Area: Website

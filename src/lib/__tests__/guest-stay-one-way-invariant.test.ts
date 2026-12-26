@@ -59,4 +59,14 @@ describe("UGSR one-way invariant", () => {
     // place (syncPropertyFeed's success path and retractEvents' no-feed-configured path).
     expect(matches.length).toBeGreaterThanOrEqual(3);
   });
+
+  // UGSR Phase 3 (P04): the new admin-only decision module must not blur the one-way
+  // boundary either. It's never a write hook called from these files — admin writes to
+  // GuestStay happen only from /api/admin/guest-stays routes — so, unlike guest-stay-sync,
+  // it has NO allowed exception here at all.
+  it("guest-stay-admin.ts (Phase 3/P04 admin logic) is never imported by availability.ts, booking-amendment.ts, or external-calendar-sync.ts", () => {
+    for (const file of ["src/lib/availability.ts", "src/lib/booking-amendment.ts", "src/lib/external-calendar-sync.ts"]) {
+      expect(readSource(file)).not.toContain("guest-stay-admin");
+    }
+  });
 });
