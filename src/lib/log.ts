@@ -6,7 +6,7 @@ interface LogParams {
   actorRole: "admin" | "manager" | "guest";
   actorId?: number;
   action: string;
-  module: "properties" | "bookings" | "messages" | "testimonials" | "promo_codes" | "users" | "booking_flow" | "logs";
+  module: "properties" | "bookings" | "messages" | "testimonials" | "promo_codes" | "users" | "booking_flow" | "logs" | "guestStays";
   target?: string;
   ipAddress?: string;
   metadata?: Record<string, unknown>;

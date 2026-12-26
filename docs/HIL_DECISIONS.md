@@ -2426,6 +2426,91 @@ DEC-045 above assumed:
 - §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
   and is still required before this phase reaches production.
 
+### Phase 3 (P04) addendum — Dec 26, 2026, branch `feat/ugsr-phase-3-admin`, not yet merged
+
+Implements the admin side: the `guestStays` permission module, the `/admin/guest-stays`
+list/detail/create UI, and every write action the spec's §6.3 table calls for (guest-detail
+correction, welcome message, actual check-in/out, needs_review resolution, manual duplicate
+merge, and reference-only access-credential assignment/revocation). Decisions and
+implementation choices worth recording:
+
+- **One additive migration**: `prisma/migrations/20261226130000_add_admin_permission_guest_stays/`
+  adds `AdminPermission.guestStays Boolean @default(false)` only — same pattern as the 7
+  existing boolean columns (e.g. `promoCodes`). **Not applied to any database by this PR**
+  (DEC-026). No other schema change was needed; `AdminLog.module` already accepts any
+  string, so `"guestStays"` needed no migration.
+- **A resolved/merged status must survive a later iCal sync (fixing a real gap found while
+  implementing this phase):** the Phase 2 sync planner (`planGuestStayFromExternalEvent`,
+  `src/lib/guest-stay.ts`) only protected a *duplicate-ambiguity* `needs_review` flag from
+  being silently recomputed — an admin's `confirmed`/`cancelled` resolution for the
+  *owner-block* or *unclassified-summary* `needs_review` causes had no such protection and
+  would have been flipped back by the very next sync. Fixed by generalizing the same
+  one-way-door mechanism: `ProvenanceField` gained a `"reservationStatus"` entry, and
+  `planResolveNeedsReview`/`planMergeGuestStay` (`src/lib/guest-stay-admin.ts`) write
+  `fieldProvenance.reservationStatus = { verified: true, ... }` whenever an admin resolves
+  or merges a stay. `planGuestStayFromExternalEvent` now checks that lock before computing
+  `reservationStatus`/`needsReviewReason` for an existing row, for both the owner-block
+  branch and the main branch — dates and the reservation code still merge-update normally.
+  A genuinely new source fact (the underlying calendar event being removed) still wins,
+  since that path is the separate `planGuestStayCancellationFromRemovedExternalEvent`
+  function, untouched by this lock. Verified by
+  `src/lib/__tests__/guest-stay-resolution-sticky.test.ts`; all 107 pre-existing Phase 1/2
+  tests still pass unmodified (the lock only activates when the new provenance entry is
+  actually present, which no prior code path ever sets).
+- **Resolving `needs_review` is restricted to non-`hil` stays.** A HIL direct booking's
+  `reservationStatus` is always derived fresh from `Booking.status` by
+  `syncGuestStayFromBooking` with no lock of its own — resolving it here would just be
+  silently undone the next time anything touches that booking. An admin corrects a HIL
+  stay's status from the Bookings/amend screen instead.
+- **Credential grace period: 2 hours** after the house's noon checkout instant
+  (`CREDENTIAL_GRACE_PERIOD_HOURS`, `src/lib/guest-stay-admin.ts`) — the spec called for "a
+  short grace period" without naming one; this covers a late checkout/cleaning handoff
+  without leaving a code valid for the rest of the day. A named constant, not inlined, so a
+  future adjustment is a one-line change.
+- **`credentialRef` validation rule:** reject if the entire value is digits-only (the
+  classic PIN/phone shape), or if it contains the guest's own phone's last 4 digits as a
+  standalone digit run; otherwise accept (bounded length, safe charset). Deliberately **not**
+  a blanket "reject any run of 4+ digits" — that would also reject ordinary vendor
+  reservation/credential ids that legitimately contain long digit runs (dates, sequence
+  numbers), which §3.2's own examples expect to work. The operational convention
+  `"method:guest_phone_last4"` (recording the *method*, never the digits) passes this rule.
+- **Manual stay default status: `confirmed`.** An admin explicitly creating a walk-in/phone/
+  manual-Airbnb-entry record is asserting it's real — but an overlap with an existing,
+  non-cancelled, non-merged-away stay on the same property always forces `needs_review`
+  regardless of what was requested, never an automatic merge (§12 item 12, unchanged).
+- **Merge never copies contact fields from the duplicate onto the survivor.** The spec
+  allows it "if safe"; cross-record provenance (whose `verifiedBy`/`verifiedAt` would a
+  copied field even carry?) isn't safe to improvise, so this PR leaves it to a manual edit
+  on the survivor instead.
+- A cancelled resolution or a merge both revoke the stay's active access credential in the
+  same database transaction as the status write (spec §9's "cancelled → revoke" rule).
+  Credential expiry (checkout + grace elapsed, or `actualCheckOutAt` recorded) is computed
+  on read, never by a cron, per the spec's explicit "do not add a cron."
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is still required before Phase 2 or this phase reaches production.
+- **Review follow-up fixes (Dec 26, 2026, applied directly with Owner authorization after
+  Claude Code hit its spend limit):**
+  - *Revival after removal:* the `reservationStatus` lock now records `resolvedStatus`
+    (`confirmed`/`cancelled`). A locked row that is `cancelled` is kept cancelled on revival
+    only if an admin explicitly cancelled it (resolve → cancelled, or a merge). A row
+    cancelled by the system because its event was removed — even if an admin had earlier
+    resolved it to `confirmed` — is restored on revival exactly as Phase 2 does.
+  - *Detail occupancy* uses Manila "today" (`todayInManila()`), like the list.
+  - *Merged-away stays* are read-only server-side: `updateDetails`, `welcomeMessage`,
+    `actualTimes` and `resolve` return 400.
+  - *Validation:* non-string text fields, non-string manual-stay dates, and non-string/non-null
+    `welcomeMessage`/actual-time values return 400; `unverifyFields` is limited to the
+    editable contact/code fields (never the `reservationStatus` lock or dates); a merge
+    requires both stays on the same listing; `provider` is validated like a reference.
+  - *`credentialRef`/`provider` rule tightened:* any standalone run of exactly 4 digits is
+    rejected (e.g. `pin:1234`), even with no phone on file; 5+ digit runs inside vendor ids
+    and `method:guest_phone_last4` remain allowed. The detail method label never displays
+    digits (`method:guest_phone_last4` → "guest phone last four").
+  - *Cancelled or merged-away stays* show their credential as `revoked` (computed on read).
+  - *Actual check-in/out times* are displayed and parsed as Asia/Manila wall-clock time
+    (zoned ISO strings are still accepted as absolute instants).
+  - Tests: `src/lib/__tests__/guest-stays-review-fixes.test.ts`.
+
 ---
 
 ## Migrated SEO Decisions

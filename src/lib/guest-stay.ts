@@ -127,6 +127,13 @@ export interface FieldProvenanceEntry {
   verified: boolean;
   verifiedAt?: string;
   verifiedBy?: number;
+  /**
+   * Phase 3 review fix: only on the `reservationStatus` entry — the status the admin
+   * explicitly resolved/merged the stay to ("confirmed" | "cancelled"). Lets the iCal sync
+   * tell an admin cancellation (stays cancelled on revival) apart from a system
+   * cancellation caused by the calendar event being removed (restored on revival).
+   */
+  resolvedStatus?: string;
 }
 
 export type ProvenanceField =
@@ -137,7 +144,11 @@ export type ProvenanceField =
   | "guestCount"
   | "checkInDate"
   | "checkOutDate"
-  | "externalReservationCode";
+  | "externalReservationCode"
+  // Phase 3 (P04): an admin's explicit resolve/merge action locks reservationStatus the
+  // same way a verified contact field is locked — see the `statusLocked` check in
+  // planGuestStayFromExternalEvent below.
+  | "reservationStatus";
 
 export type FieldProvenanceMap = Partial<Record<ProvenanceField, FieldProvenanceEntry>>;
 
@@ -450,10 +461,38 @@ export function planGuestStayFromExternalEvent(
     guestCount: row?.guestCount ?? null,
   });
 
+  const existingProvenance = parseFieldProvenance(existing?.fieldProvenance);
+  // Phase 3 (P04): an admin's explicit resolve/merge action (src/lib/guest-stay-admin.ts)
+  // writes a `reservationStatus` provenance entry with `verified: true` — a one-way lock,
+  // same mechanism as the pre-existing ambiguity one-way door below. An automated sync must
+  // never silently flip a resolved stay's status back just because its classification
+  // recomputes differently this run. A genuinely new source fact (the event being removed)
+  // still wins — that path is `planGuestStayCancellationFromRemovedExternalEvent`, a
+  // separate function this lock does not touch.
+  const statusLocked = existing !== null && existingProvenance.reservationStatus?.verified === true;
+  // Review fix: a lock only pins a CANCELLED row when an admin explicitly cancelled it
+  // (resolve → cancelled, or a merge). A row cancelled by the system because its calendar
+  // event was removed — even if an admin had earlier resolved it to confirmed — is restored
+  // on revival exactly as Phase 2 does. A legacy lock without `resolvedStatus` on a
+  // cancelled row is treated as a system cancellation (Phase 3 is not deployed anywhere,
+  // so no such rows exist).
+  const adminCancelledWhileLocked =
+    statusLocked &&
+    existing !== null &&
+    existing.reservationStatus === "cancelled" &&
+    existingProvenance.reservationStatus?.resolvedStatus === "cancelled";
+  const statusPinned = statusLocked && (existing?.reservationStatus !== "cancelled" || adminCancelledWhileLocked);
+
   if (classification.kind === "owner_block") {
     if (!existing || existing.reservationStatus === "cancelled") return { action: "none" };
-    const reason = "Calendar event changed to a recognized owner/maintenance block";
-    if (existing.reservationStatus === "needs_review" && existing.needsReviewReason === reason) {
+    const reservationStatus = statusPinned ? existing.reservationStatus : "needs_review";
+    const needsReviewReason = statusPinned
+      ? existing.needsReviewReason
+      : "Calendar event changed to a recognized owner/maintenance block";
+    const datesChanged =
+      checkInDate.getTime() !== (existing.checkInDate ? toUtcMidnight(existing.checkInDate).getTime() : NaN) ||
+      checkOutDate.getTime() !== (existing.checkOutDate ? toUtcMidnight(existing.checkOutDate).getTime() : NaN);
+    if (!datesChanged && existing.reservationStatus === reservationStatus && (existing.needsReviewReason ?? null) === (needsReviewReason ?? null)) {
       return { action: "none" };
     }
     return {
@@ -461,8 +500,8 @@ export function planGuestStayFromExternalEvent(
       payload: {
         checkInDate,
         checkOutDate,
-        reservationStatus: "needs_review",
-        needsReviewReason: reason,
+        reservationStatus,
+        needsReviewReason,
         externalReservationCode: existing.externalReservationCode,
         dataCompletenessStatus: computeDataCompleteness({
           ...contactFieldsOf(existing),
@@ -474,7 +513,6 @@ export function planGuestStayFromExternalEvent(
     };
   }
 
-  const existingProvenance = parseFieldProvenance(existing?.fieldProvenance);
   const codeVerified = existingProvenance.externalReservationCode?.verified === true;
   const parsedCode = extractAirbnbReservationCode(event.description);
   // Never overwrite a manually-verified code, and never overwrite a stored code with null
@@ -506,6 +544,14 @@ export function planGuestStayFromExternalEvent(
       reservationStatus = "needs_review";
       needsReviewReason = REMOVED_SAME_CODE_REASON;
     }
+  }
+
+  // Phase 3 (P04): an admin's resolved status (see `statusLocked` above) overrides
+  // whatever this run's classification/ambiguity context would otherwise compute, for an
+  // EXISTING row only — there is nothing to lock on first creation.
+  if (statusPinned && existing) {
+    reservationStatus = existing.reservationStatus;
+    needsReviewReason = existing.needsReviewReason;
   }
 
   if (!existing) {
