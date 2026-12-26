@@ -4,6 +4,38 @@
 
 ---
 
+## 2026-12-26 — Stay Match v1.0.4: nightly prices removed from the blog widget (fix/blog-widget-hide-prices)
+
+Area: Blog
+
+Status: Artifact built on `fix/blog-widget-hide-prices`. **Not uploaded to WordPress —
+Owner action.** No main-site/app code touched; no migration.
+
+### Outcome
+Owner decision (Cedric, 2026-12-26): nightly rates live only on `haveninlipa.com`, not on
+`blog.haveninlipa.com`. `content/seo/runs/122626/hil-stay-match.php` (v1.0.4), based on the
+live v1.0.2 source (confirmed byte-identical to the installed plugin before this change),
+removes the "From ₱X,XXX/night" line from the single/double card tiers and the
+"— From ₱X,XXX/night" suffix from the ladder tier's list items; deletes the now-unused
+`hil_sm_price_line()` function and `.hil-sm-price` CSS rule. The no-feed safety-net ladder
+was already price-free and needed no change. Scoring, confidence tiers, property links,
+`hil_sm`/`hil_sm_post` analytics params, enrollment (`_hil_stay_intent`), and feed caching
+are all unchanged. **Not based on v1.0.3** (PR #67, closed as superseded, never shipped).
+Checked the feed's `bestForSegments` title/body text (what the single/double tiers render
+as reason copy) for any peso amounts that could still leak a price through — none found in
+either content module backing the 5 live properties today; flagged in the Deploy Note as a
+future content-authoring risk, not a defect in this release, since that one text path isn't
+price-filtered the way the removed card/ladder price lines were. `php -l` clean on the new
+file; new standalone test `content/seo/runs/122626/tests/test-stay-match-no-price.php`
+(stubs the WordPress functions the plugin calls, renders all four tiers — single, double,
+ladder, no-feed fallback) passes, asserting no `hil-sm-price`/`&#8369;`/`₱`/`/night` marker
+in any rendered tier while card markup, property names, and `hil_sm=`-tagged links still
+render. Upload zip `content/seo/runs/122626/hil-stay-match-v1.0.4.zip` (single file at the
+zip root, same layout as the v1.0.2 upload). Deploy steps, live verification against post
+552, and rollback (re-upload v1.0.2) are in `content/seo/runs/122626/Stay_Match_v1.0.4_Deploy_Note.md`.
+
+---
+
 ## 2026-12-06 — B34 guest capacity text + IKEA bed setup (content/b34-capacity-ikea-120626)
 
 Area: Website
