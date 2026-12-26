@@ -2393,6 +2393,39 @@ the actual implementation rather than left as planning-only text.
 
 ### Supersedes
 None — net new.
+
+### Phase 2 (P03) addendum — Dec 26, 2026, branch `feat/ugsr-phase-2-ical`, not yet merged
+
+Implements Airbnb iCal integration against **sanitized real payloads** captured from all
+three of HIL's configured property feeds (Cozy 1BR, Spacious 2BR, Mickey Sleeps 7), not
+just the spec's original synthetic assumption — see the spec doc's §4/§5.1 findings notes
+for the full detail. Two points worth recording here because they correct or extend what
+DEC-045 above assumed:
+
+- **`GuestStay.externalReservationCode` IS populated from iCal, contradicting the original
+  spec's §4 claim that no reservation code is ever available from iCal.** Real feeds carry
+  it in VEVENT `DESCRIPTION`'s "Reservation URL" line. `src/lib/ical.ts` now parses
+  `DESCRIPTION` (in-memory only — no new column was added or is needed; `ExternalCalendarEvent`
+  still has no DESCRIPTION field), and `src/lib/guest-stay.ts`'s
+  `extractAirbnbReservationCode()` extracts only the URL's trailing code, never the
+  adjacent "Phone Number (Last 4 Digits)" line on the same DESCRIPTION — that remains
+  unparsed, unstored, and unlogged everywhere in this registry, consistent with §9.2's
+  phone-derived-PIN sensitivity.
+- **No new tables, as the spec's Phase 2 row promised** — the sync hook
+  (`reconcileGuestStaysFromExternalEvents`, `src/lib/guest-stay-sync.ts`) is called from
+  `external-calendar-sync.ts` right after it persists its own `ExternalCalendarEvent`
+  upserts/removals, wrapped in try/catch so a reconciliation error can never affect the
+  external calendar sync result, derived sibling blocks, or availability — the one-way
+  invariant test (`src/lib/__tests__/guest-stay-one-way-invariant.test.ts`) now carves out
+  this file's import/call the same way it already did for `booking-amendment.ts`.
+- The three captured real feeds contained no owner/maintenance-block event and no
+  cancelled event, so that classification path (and the duplicate-prevention heuristic for
+  a same-reservation-code recreate) is implemented per the spec's original recommendation
+  but is **still unverified against a real sample of either shape** — flagged for whoever
+  next captures one.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is still required before this phase reaches production.
+
 ---
 
 ## Migrated SEO Decisions

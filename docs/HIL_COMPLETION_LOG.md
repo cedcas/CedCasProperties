@@ -4,6 +4,79 @@
 
 ---
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 2/P03 (feat/ugsr-phase-2-ical)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-2-ical` (from `origin/dev` at `9e0f8f5`,
+equal to `main` at `3327b4b`, after Phase 0.5+1/P02 merged). **No schema change, no
+migration — uses Phase 1's tables. Not yet committed/pushed, no PR.** See
+[DEC-045](HIL_DECISIONS.md) addendum.
+
+### Outcome
+Implements Phase 2 of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`) — Airbnb iCal-based classification
+and sync — against **sanitized real payloads** captured from all three of HIL's configured
+Airbnb export feeds (Cozy 1BR, Spacious 2BR, Mickey Sleeps 7), not just the spec's original
+synthetic fixture assumption.
+
+- `src/lib/ical.ts`: `ParsedIcsEvent` gains an optional `description` field; `parseIcsEvents`
+  now parses `DESCRIPTION` (unfolded, unescaped). In-memory only — no new column on
+  `ExternalCalendarEvent`, never persisted or logged.
+- `src/lib/guest-stay.ts` (pure, additive): `classifyExternalCalendarSummary()` — real
+  SUMMARY is exactly `"Reserved"` (no name suffix); the older synthetic `"Reserved - <name>"`
+  form is still accepted without ever extracting the name; known owner/maintenance-block
+  conventions (`"Airbnb (Not available)"`, `"Not available"`, `"Blocked"`) are classified
+  separately; anything else (including empty/null) is `unclassified`, never silently
+  dropped and never silently treated as a guest. `extractAirbnbReservationCode()` pulls
+  only the HM confirmation code from the DESCRIPTION's reservation URL — **never** the
+  adjacent "Phone Number (Last 4 Digits)" line, which is guest PII (often the SmartLock
+  code, §9.2) and is never parsed, stored, or logged anywhere. `ProvenanceField` gains
+  `externalReservationCode`; `computeDataCompleteness()` gains an optional
+  `hasReservationCode` signal so an Airbnb stay with a captured code but no contact info is
+  `partial`, not `minimal`. `planGuestStayFromExternalEvent()` and
+  `planGuestStayCancellationFromRemovedExternalEvent()` are the pure write-plan functions —
+  idempotent (a no-op when nothing changed, so `updatedAt` isn't churned), never overwrite a
+  manually-verified field or a stored code with `null`, and flag `needs_review` (never
+  auto-merge) for an ambiguous overlapping candidate or a same-code-as-a-removed-event
+  candidate.
+- `src/lib/guest-stay-sync.ts`: new `reconcileGuestStaysFromExternalEvents()` — DB
+  orchestration keyed by the unique `externalCalendarEventId`, running the ambiguity
+  lookups only when about to create a brand-new confirmed guest reservation.
+- `src/lib/external-calendar-sync.ts`: calls the new hook right after persisting its own
+  `ExternalCalendarEvent` upserts/removals (`syncPropertyFeed`) and after retracting events
+  when no feed is configured (`retractEvents`) — both wrapped in try/catch so a
+  reconciliation error can never affect the external calendar sync result, derived sibling
+  blocks, or availability. Never called on a fetch/parse failure (those paths return
+  earlier, unchanged). `NormalizedFeedEvent` gains the same in-memory-only `description`
+  field.
+- `src/lib/__tests__/guest-stay-one-way-invariant.test.ts`: the static scan now carves out
+  `external-calendar-sync.ts`'s import/call of the write hook, the same style as the
+  existing `booking-amendment.ts` carve-out — `availability.ts` stays fully clean.
+- New fixtures: `src/lib/__tests__/fixtures/airbnb-real-shaped.ics` (real structure,
+  placeholder UID/code/digits) and `airbnb-synthetic-events.ics` (owner block, unknown
+  summary, `"Reserved - Name"`, missing DESCRIPTION, `STATUS:CANCELLED`).
+- New tests: `guest-stay-external-event.test.ts` (pure classification/extraction/plan
+  functions), `guest-stay-sync-external.test.ts` (DB orchestration via an in-memory fake,
+  idempotency, inventory-group isolation, duplicate-prevention flagging, never touching a
+  `hil`-sourced row); extended `ical.test.ts` and `external-sync.test.ts` for DESCRIPTION
+  parsing/passthrough.
+
+**Findings that corrected the original spec, recorded in the spec doc and
+[DEC-045](HIL_DECISIONS.md):** real feeds DO carry a reservation code (§4 originally
+assumed they never do); the three captured feeds contained no owner-block or
+cancelled-event sample, so that classification path is implemented per the spec's original
+recommendation but remains unverified against real data.
+
+### Follow-up / Known gaps
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data ingestion) is
+  **required before this phase reaches production** and is **not done** by this PR.
+- Phases 3–4 (admin UI, external API) remain out of scope.
+- No real owner-block or cancelled-event Airbnb sample was available this session — flagged
+  for whoever next captures one, to check against the shipped classifier.
+
+---
+
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 0.5 + Phase 1/P02 (feat/ugsr-phase-05-1)
 
 Area: Website

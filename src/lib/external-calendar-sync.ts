@@ -26,6 +26,10 @@ import { parseIcsEvents, looksLikeVCalendar, type ParsedIcsEvent } from "@/lib/i
 import { syntheticExternalUid } from "@/lib/calendar-uids";
 import { reconcileExternalEventDerivedBlocks } from "@/lib/inventory-groups";
 import { logAction } from "@/lib/log";
+// UGSR Phase 2 (P03) one-way registry WRITE hook. This module must never READ registry
+// data for any decision; it only ever reports what it just persisted and lets the hook
+// project it. The one-way-invariant test carves out only this import and its call sites.
+import { reconcileGuestStaysFromExternalEvents } from "@/lib/guest-stay-sync";
 
 const FETCH_TIMEOUT_MS = 5_000;
 const USER_AGENT = "HavenInLipa/1.0";
@@ -74,6 +78,13 @@ export interface NormalizedFeedEvent {
   summary: string | null;
   startDate: Date;
   endDate: Date;
+  /**
+   * In-memory only, carried from the parsed feed for the UGSR Phase 2 (P03) registry sync
+   * hook — never persisted on ExternalCalendarEvent (no column for it) and never logged.
+   * May contain guest PII (the "Phone Number (Last 4 Digits)" line); only the reservation-
+   * code extraction in the registry's pure module reads it, and only for the URL code.
+   */
+  description?: string | null;
 }
 
 export interface ExternalSyncPlan {
@@ -108,7 +119,7 @@ export function normalizeFeedEvents(parsed: ParsedIcsEvent[]): NormalizedFeedEve
     ).slice(0, 191);
     if (byUid.has(externalUid)) continue;
 
-    byUid.set(externalUid, { externalUid, summary: event.summary, startDate, endDate });
+    byUid.set(externalUid, { externalUid, summary: event.summary, startDate, endDate, description: event.description });
   }
 
   return [...byUid.values()];
@@ -311,6 +322,17 @@ async function retractEvents(
     blocksCancelled += r.cancelled;
   }
 
+  // UGSR Phase 2 (P03): a retracted event's registry row (if any) is cancelled too — never
+  // deleted. Isolated: a reconciliation error here must never affect the retraction result.
+  try {
+    await reconcileGuestStaysFromExternalEvents(property.id, { active: [], removedIds: ids });
+  } catch (err) {
+    console.error(
+      `[external-calendar-sync] registry reconciliation failed during retraction for property #${property.id}:`,
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+
   await logAction({
     actor: "System",
     actorRole: "admin",
@@ -416,6 +438,17 @@ export async function syncPropertyFeed(
   let created = 0;
   let updated = 0;
   const touchedIds = new Set<number>();
+  // UGSR Phase 2 (P03): every currently-active feed event, paired with its persisted id and
+  // in-memory DESCRIPTION — built here because DESCRIPTION has no column on
+  // ExternalCalendarEvent and must be carried from the parsed feed to the registry hook.
+  const activeEventsForRegistry: {
+    id: number;
+    propertyId: number;
+    summary: string | null;
+    description: string | null;
+    startDate: Date;
+    endDate: Date;
+  }[] = [];
 
   for (const event of plan.upserts) {
     const prior = existingByUid.get(event.externalUid);
@@ -443,6 +476,15 @@ export async function syncPropertyFeed(
         lastSeenAt: now,
       },
       select: { id: true },
+    });
+
+    activeEventsForRegistry.push({
+      id: record.id,
+      propertyId: property.id,
+      summary: event.summary,
+      description: event.description ?? null,
+      startDate: event.startDate,
+      endDate: event.endDate,
     });
 
     if (!prior) {
@@ -514,6 +556,23 @@ export async function syncPropertyFeed(
     blocksCreated += r.created;
     blocksUpdated += r.updated;
     blocksCancelled += r.cancelled;
+  }
+
+  // UGSR Phase 2 (P03): reconcile registry rows for every currently-active event and every
+  // event removed this run — only reached on a verified-successful fetch (never on
+  // fetch_failed/parse_failed, which both return earlier). Isolated: a reconciliation error
+  // here must never affect the external calendar sync result, derived blocks, or
+  // availability — it's caught and logged without any PII or DESCRIPTION text.
+  try {
+    await reconcileGuestStaysFromExternalEvents(property.id, {
+      active: activeEventsForRegistry,
+      removedIds: plan.removedIds,
+    });
+  } catch (err) {
+    console.error(
+      `[external-calendar-sync] registry reconciliation failed for property #${property.id}:`,
+      err instanceof Error ? err.message : String(err)
+    );
   }
 
   await recordSyncState(property.id, {

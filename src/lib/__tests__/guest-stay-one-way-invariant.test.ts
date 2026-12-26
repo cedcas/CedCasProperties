@@ -9,11 +9,14 @@ import { describe, expect, it } from "vitest";
  * instead of a runtime check, so a future import of `guest-stay`/`guest-stay-sync` into one
  * of these files fails CI immediately rather than drifting silently.
  *
- * booking-amendment.ts is the one allowed exception: `commitAmendment()` calls the one-way
- * WRITE hook (`syncGuestStayFromBooking`) inside its own transaction — that call, and the
- * import it needs, are explicitly carved out below. Everything else in that file (and the
- * whole of availability.ts / external-calendar-sync.ts) must be completely free of any
- * `guestStay` / `GuestStay` / `guest-stay` reference.
+ * booking-amendment.ts and external-calendar-sync.ts are the two allowed exceptions:
+ * `commitAmendment()` calls the one-way WRITE hook (`syncGuestStayFromBooking`) inside its
+ * own transaction, and `syncPropertyFeed()`/`retractEvents()` (Phase 2/P03) call the
+ * one-way WRITE hook (`reconcileGuestStaysFromExternalEvents`) after persisting the
+ * ExternalCalendarEvent rows it projects from — those calls, and the imports they need, are
+ * explicitly carved out below. Everything else in both files (and the whole of
+ * availability.ts) must be completely free of any `guestStay` / `GuestStay` / `guest-stay`
+ * reference.
  */
 
 const REPO_ROOT = join(__dirname, "..", "..", "..");
@@ -33,10 +36,6 @@ describe("UGSR one-way invariant", () => {
     expect(matchingLines(readSource("src/lib/availability.ts"))).toEqual([]);
   });
 
-  it("external-calendar-sync.ts never references GuestStay", () => {
-    expect(matchingLines(readSource("src/lib/external-calendar-sync.ts"))).toEqual([]);
-  });
-
   it("booking-amendment.ts only references GuestStay via the one-way write hook", () => {
     const matches = matchingLines(readSource("src/lib/booking-amendment.ts"));
     const allowed = matches.filter(
@@ -46,5 +45,18 @@ describe("UGSR one-way invariant", () => {
     // Guards against this test passing vacuously if the hook is ever removed without
     // updating this test — the hook must actually be present.
     expect(matches.length).toBeGreaterThan(0);
+  });
+
+  it("external-calendar-sync.ts only references GuestStay via the one-way write hook (Phase 2/P03)", () => {
+    const matches = matchingLines(readSource("src/lib/external-calendar-sync.ts"));
+    const allowed = matches.filter(
+      (line) =>
+        line.includes('from "@/lib/guest-stay-sync"') || line.includes("reconcileGuestStaysFromExternalEvents(")
+    );
+    expect(allowed).toEqual(matches);
+    // Guards against this test passing vacuously if the hook is ever removed without
+    // updating this test — the hook must actually be present, and called from more than one
+    // place (syncPropertyFeed's success path and retractEvents' no-feed-configured path).
+    expect(matches.length).toBeGreaterThanOrEqual(3);
   });
 });

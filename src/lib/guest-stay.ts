@@ -98,13 +98,23 @@ export interface GuestStayContactFields {
   guestCount: number | null;
 }
 
-/** complete = every contact field present; minimal = none; partial = some. */
-export function computeDataCompleteness(stay: GuestStayContactFields): DataCompleteness {
+/**
+ * Extends the contact-field set with "is an external reservation code on file" — additive,
+ * optional, and ignored by every pre-Phase-2 caller. An Airbnb-sourced stay with no guest
+ * identity at all but a captured reservation code is "partial", not "minimal" — some
+ * verifiable information is known about it, even though iCal never carries guest contact data.
+ */
+export interface GuestStayCompletenessFields extends GuestStayContactFields {
+  hasReservationCode?: boolean;
+}
+
+/** complete = every contact field present; minimal = none (and no reservation code); partial = some. */
+export function computeDataCompleteness(stay: GuestStayCompletenessFields): DataCompleteness {
   const present = [stay.guestFirstName, stay.guestLastName, stay.guestPhone, stay.guestEmail].filter(
     (v) => v !== null && v !== ""
   ).length + (stay.guestCount !== null ? 1 : 0);
   if (present === 5) return "complete";
-  if (present === 0) return "minimal";
+  if (present === 0) return stay.hasReservationCode ? "partial" : "minimal";
   return "partial";
 }
 
@@ -126,7 +136,8 @@ export type ProvenanceField =
   | "guestEmail"
   | "guestCount"
   | "checkInDate"
-  | "checkOutDate";
+  | "checkOutDate"
+  | "externalReservationCode";
 
 export type FieldProvenanceMap = Partial<Record<ProvenanceField, FieldProvenanceEntry>>;
 
@@ -265,4 +276,308 @@ export function planGuestStayFromBooking(
     fieldProvenance: serializeFieldProvenance(nextProvenance),
     lastSyncedFromSourceAt: now,
   };
+}
+
+// ── Airbnb iCal classification (Phase 2/P03, spec §5.1/§5.3) ────────────────
+//
+// Verified against sanitized real HIL Airbnb export feeds (not just the one synthetic
+// "Reserved - Juan" fixture): real guest reservations carry SUMMARY exactly "Reserved" (no
+// name suffix). The "Reserved - <name>" shape is kept as a second accepted form since it's a
+// documented Airbnb convention and the repo's pre-existing synthetic fixture uses it — but
+// the name fragment, if present, is never extracted, stored, or treated as structured guest
+// identity (spec §4).
+
+export type ExternalEventClassification =
+  | { kind: "guest_reservation" }
+  | { kind: "owner_block" }
+  | { kind: "unclassified"; reason: string };
+
+const OWNER_BLOCK_SUMMARIES = new Set(["airbnb (not available)", "not available", "blocked"]);
+const RESERVED_SUMMARY_RE = /^reserved(\s*-\s*.+)?$/i;
+
+/**
+ * Classifies an active ExternalCalendarEvent's SUMMARY per §5.3. Pure string matching, no
+ * DB. The caller (guest-stay-sync.ts) decides what to do with the result; this function only
+ * ever reports what KIND of event it is, never a guest's name.
+ */
+export function classifyExternalCalendarSummary(summary: string | null | undefined): ExternalEventClassification {
+  const trimmed = (summary ?? "").trim();
+  if (RESERVED_SUMMARY_RE.test(trimmed)) return { kind: "guest_reservation" };
+  if (OWNER_BLOCK_SUMMARIES.has(trimmed.toLowerCase())) return { kind: "owner_block" };
+  return {
+    kind: "unclassified",
+    reason: trimmed
+      ? "Unrecognized calendar event summary — needs manual classification"
+      : "Missing calendar event summary — needs manual classification",
+  };
+}
+
+// ── Airbnb reservation code extraction (Phase 2/P03, spec §4) ───────────────
+//
+// §4 originally assumed iCal never carries a reservation code; the real captured samples
+// show it does, inside DESCRIPTION's "Reservation URL" line. This function extracts ONLY
+// that code. It deliberately does not look at the "Phone Number (Last 4 Digits)" line on the
+// same DESCRIPTION at all — that's guest PII (often the SmartLock code, §9.2) and must never
+// be captured anywhere in this registry.
+
+/**
+ * Extracts the Airbnb confirmation code (e.g. "HMXXXXXXXXXX") from a VEVENT DESCRIPTION's
+ * reservation URL, if present. Returns null for a missing/absent DESCRIPTION or one with no
+ * matching URL shape — never throws.
+ */
+export function extractAirbnbReservationCode(description: string | null | undefined): string | null {
+  if (!description) return null;
+  const match = /reservations\/details\/([A-Za-z0-9]+)/i.exec(description);
+  return match ? match[1] : null;
+}
+
+// ── Plan a GuestStay write payload from an ExternalCalendarEvent (pure) ─────
+
+export interface ExternalEventForGuestStay {
+  id: number; // ExternalCalendarEvent.id
+  propertyId: number;
+  summary: string | null;
+  /** In-memory only — never persisted on ExternalCalendarEvent. May contain guest PII. */
+  description?: string | null;
+  startDate: Date;
+  endDate: Date;
+}
+
+export interface ExistingGuestStayForExternalEvent {
+  reservationStatus: string;
+  checkInDate: Date | null;
+  checkOutDate: Date | null;
+  externalReservationCode: string | null;
+  needsReviewReason: string | null;
+  fieldProvenance: string | null;
+  guestFirstName: string | null;
+  guestLastName: string | null;
+  guestPhone: string | null;
+  guestEmail: string | null;
+  guestCount: number | null;
+}
+
+/** Secondary duplicate-prevention signals (§5.3, §12 item 12) — looked up by the DB layer. */
+export interface ExternalEventAmbiguityContext {
+  /** Another non-cancelled, unlinked (`externalCalendarEventId: null`) Airbnb GuestStay on
+   *  the same property overlaps this event's dates. */
+  hasOverlappingUnlinkedCandidate: boolean;
+  /** Another Airbnb GuestStay on the same property, whose own event was removed/cancelled,
+   *  shares this event's reservation code (UID changed on modification → cancel + recreate). */
+  hasRemovedCandidateWithSameCode: boolean;
+}
+
+export interface GuestStayExternalEventWritePayload {
+  checkInDate: Date;
+  checkOutDate: Date;
+  reservationStatus: string;
+  needsReviewReason: string | null;
+  externalReservationCode: string | null;
+  dataCompletenessStatus: DataCompleteness;
+  fieldProvenance: string;
+  lastSyncedFromSourceAt: Date;
+}
+
+export type GuestStayExternalEventPlan =
+  | { action: "none" }
+  | {
+      action: "create";
+      payload: GuestStayExternalEventWritePayload & {
+        sourceChannel: "airbnb";
+        externalCalendarEventId: number;
+        propertyId: number;
+      };
+    }
+  | { action: "update"; payload: GuestStayExternalEventWritePayload };
+
+const NO_AMBIGUITY: ExternalEventAmbiguityContext = {
+  hasOverlappingUnlinkedCandidate: false,
+  hasRemovedCandidateWithSameCode: false,
+};
+
+const OVERLAPPING_UNLINKED_REASON =
+  "Possible duplicate: an existing unlinked Airbnb stay on this property overlaps these dates";
+const REMOVED_SAME_CODE_REASON =
+  "Possible duplicate: another Airbnb stay with the same reservation code was previously cancelled on this property";
+
+/**
+ * True when a GuestStay's `needsReviewReason` records a duplicate/ambiguity finding (§5.3,
+ * §12 item 12) rather than some other `needs_review` cause (e.g. an unclassified SUMMARY or
+ * a changed-to-owner-block event). An ambiguity flag is a one-way door — only an admin
+ * action (Phase 3) may clear it — so callers use this to recognize and preserve it across
+ * sync runs instead of letting a fresh classification silently paper over it.
+ */
+export function isAmbiguityNeedsReviewReason(reason: string | null | undefined): boolean {
+  return reason === OVERLAPPING_UNLINKED_REASON || reason === REMOVED_SAME_CODE_REASON;
+}
+
+/**
+ * Builds the GuestStay write plan for one active ExternalCalendarEvent — pure, no DB. Mirrors
+ * `planGuestStayFromBooking`'s shape, but an Airbnb iCal event never carries guest identity
+ * (no name/phone/email/guest-count fields are ever set here), and classification (§5.3)
+ * decides whether a row should exist at all:
+ *
+ * - `owner_block`: no GuestStay if none exists yet. If one already exists (its SUMMARY
+ *   previously read as a reservation and has since changed), it is flagged `needs_review`
+ *   rather than deleted — unless already `cancelled`, which is left alone.
+ * - `unclassified` (including empty/missing SUMMARY): always creates or keeps a row,
+ *   `needs_review` with a reason — never silently dropped, never silently treated as a guest.
+ * - `guest_reservation`: `confirmed`, unless the ambiguity context flags a possible duplicate,
+ *   in which case it's `needs_review` instead (never auto-merged, §12 item 12). Once a row
+ *   carries an ambiguity `needs_review` reason — on creation, on a later sync that newly
+ *   detects the ambiguity, or carried through a cancel-then-revive cycle — every subsequent
+ *   sync preserves it verbatim regardless of what the ambiguity context says this run; only
+ *   an admin action (Phase 3) clears it.
+ *
+ * Returns `{ action: "none" }` when nothing needs to change, so the caller can skip the write
+ * entirely — idempotent re-runs do not churn `updatedAt`.
+ */
+export function planGuestStayFromExternalEvent(
+  event: ExternalEventForGuestStay,
+  existing: ExistingGuestStayForExternalEvent | null,
+  ambiguity: ExternalEventAmbiguityContext = NO_AMBIGUITY,
+  now: Date = new Date()
+): GuestStayExternalEventPlan {
+  const classification = classifyExternalCalendarSummary(event.summary);
+  const checkInDate = toUtcMidnight(event.startDate);
+  const checkOutDate = toUtcMidnight(event.endDate);
+
+  const contactFieldsOf = (row: ExistingGuestStayForExternalEvent | null): GuestStayContactFields => ({
+    guestFirstName: row?.guestFirstName ?? null,
+    guestLastName: row?.guestLastName ?? null,
+    guestPhone: row?.guestPhone ?? null,
+    guestEmail: row?.guestEmail ?? null,
+    guestCount: row?.guestCount ?? null,
+  });
+
+  if (classification.kind === "owner_block") {
+    if (!existing || existing.reservationStatus === "cancelled") return { action: "none" };
+    const reason = "Calendar event changed to a recognized owner/maintenance block";
+    if (existing.reservationStatus === "needs_review" && existing.needsReviewReason === reason) {
+      return { action: "none" };
+    }
+    return {
+      action: "update",
+      payload: {
+        checkInDate,
+        checkOutDate,
+        reservationStatus: "needs_review",
+        needsReviewReason: reason,
+        externalReservationCode: existing.externalReservationCode,
+        dataCompletenessStatus: computeDataCompleteness({
+          ...contactFieldsOf(existing),
+          hasReservationCode: existing.externalReservationCode !== null,
+        }),
+        fieldProvenance: existing.fieldProvenance ?? serializeFieldProvenance({}),
+        lastSyncedFromSourceAt: now,
+      },
+    };
+  }
+
+  const existingProvenance = parseFieldProvenance(existing?.fieldProvenance);
+  const codeVerified = existingProvenance.externalReservationCode?.verified === true;
+  const parsedCode = extractAirbnbReservationCode(event.description);
+  // Never overwrite a manually-verified code, and never overwrite a stored code with null
+  // when a later payload lacks one (spec §4's explicit requirement).
+  const nextCode = codeVerified ? (existing?.externalReservationCode ?? null) : (parsedCode ?? existing?.externalReservationCode ?? null);
+
+  const nextProvenance: FieldProvenanceMap = { ...existingProvenance };
+  if (!codeVerified && parsedCode) {
+    nextProvenance.externalReservationCode = { source: "airbnb_ical", verified: false };
+  }
+
+  let reservationStatus = classification.kind === "guest_reservation" ? "confirmed" : "needs_review";
+  let needsReviewReason = classification.kind === "unclassified" ? classification.reason : null;
+
+  if (classification.kind === "guest_reservation") {
+    const priorAmbiguityReason =
+      existing && isAmbiguityNeedsReviewReason(existing.needsReviewReason) ? existing.needsReviewReason : null;
+
+    if (priorAmbiguityReason) {
+      // One-way door: a prior ambiguity flag is never silently recomputed away — only an
+      // admin action (Phase 3) clears it, even if this run's ambiguity context no longer
+      // detects a conflict (e.g. the other candidate was itself just cancelled/merged).
+      reservationStatus = "needs_review";
+      needsReviewReason = priorAmbiguityReason;
+    } else if (ambiguity.hasOverlappingUnlinkedCandidate) {
+      reservationStatus = "needs_review";
+      needsReviewReason = OVERLAPPING_UNLINKED_REASON;
+    } else if (parsedCode && ambiguity.hasRemovedCandidateWithSameCode) {
+      reservationStatus = "needs_review";
+      needsReviewReason = REMOVED_SAME_CODE_REASON;
+    }
+  }
+
+  if (!existing) {
+    return {
+      action: "create",
+      payload: {
+        sourceChannel: "airbnb",
+        externalCalendarEventId: event.id,
+        propertyId: event.propertyId,
+        checkInDate,
+        checkOutDate,
+        reservationStatus,
+        needsReviewReason,
+        externalReservationCode: parsedCode,
+        dataCompletenessStatus: computeDataCompleteness({
+          guestFirstName: null,
+          guestLastName: null,
+          guestPhone: null,
+          guestEmail: null,
+          guestCount: null,
+          hasReservationCode: parsedCode !== null,
+        }),
+        fieldProvenance: serializeFieldProvenance(nextProvenance),
+        lastSyncedFromSourceAt: now,
+      },
+    };
+  }
+
+  const datesChanged =
+    checkInDate.getTime() !== (existing.checkInDate ? toUtcMidnight(existing.checkInDate).getTime() : NaN) ||
+    checkOutDate.getTime() !== (existing.checkOutDate ? toUtcMidnight(existing.checkOutDate).getTime() : NaN);
+  const statusChanged = existing.reservationStatus !== reservationStatus;
+  const reasonChanged = (existing.needsReviewReason ?? null) !== needsReviewReason;
+  const codeChanged = (existing.externalReservationCode ?? null) !== nextCode;
+
+  if (!datesChanged && !statusChanged && !reasonChanged && !codeChanged) {
+    return { action: "none" };
+  }
+
+  return {
+    action: "update",
+    payload: {
+      checkInDate,
+      checkOutDate,
+      reservationStatus,
+      needsReviewReason,
+      externalReservationCode: nextCode,
+      dataCompletenessStatus: computeDataCompleteness({
+        ...contactFieldsOf(existing),
+        hasReservationCode: nextCode !== null,
+      }),
+      fieldProvenance: serializeFieldProvenance(nextProvenance),
+      lastSyncedFromSourceAt: now,
+    },
+  };
+}
+
+// ── Plan a GuestStay cancellation from a removed ExternalCalendarEvent (pure) ───
+
+export type GuestStayRemovalPlan =
+  | { action: "none" }
+  | { action: "cancel"; payload: { reservationStatus: "cancelled"; lastSyncedFromSourceAt: Date } };
+
+/**
+ * When an ExternalCalendarEvent is marked `removed`, its GuestStay (if any) is cancelled —
+ * never deleted (spec §5.3). Returns `{ action: "none" }` when there's no matching GuestStay,
+ * or it's already `cancelled`, so a repeated sync doesn't churn `updatedAt`.
+ */
+export function planGuestStayCancellationFromRemovedExternalEvent(
+  existing: { reservationStatus: string } | null,
+  now: Date = new Date()
+): GuestStayRemovalPlan {
+  if (!existing || existing.reservationStatus === "cancelled") return { action: "none" };
+  return { action: "cancel", payload: { reservationStatus: "cancelled", lastSyncedFromSourceAt: now } };
 }
