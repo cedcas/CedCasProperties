@@ -11,6 +11,7 @@ import {
   cancelScheduledMessagesForBooking,
 } from "@/lib/scheduler";
 import { reconcileBookingDerivedBlocks, reconcileSource } from "@/lib/inventory-groups";
+import { syncGuestStayFromBooking } from "@/lib/guest-stay-sync";
 import { bookingBlocksAvailability, canAdminSetStatus } from "@/lib/booking-status";
 import {
   formatConflictRange,
@@ -304,6 +305,14 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     await reconcileBookingDerivedBlocks(booking.id);
   } catch (err) {
     console.error("Inventory-group reconciliation failed:", err);
+  }
+
+  // UGSR one-way sync (Phase 1/P02): best-effort, covers every admin status transition
+  // (confirm, cancel, reactivate) on the same booking row.
+  try {
+    await syncGuestStayFromBooking(prisma, booking.id);
+  } catch (err) {
+    console.error("Guest-stay sync failed:", err);
   }
 
   return NextResponse.json(booking);
