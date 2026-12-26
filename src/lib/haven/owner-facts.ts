@@ -1,5 +1,6 @@
 import "server-only";
 import { HOURLY_FEE_RATE_MICKEY, HOURLY_FEE_RATE_ORIGINAL_HAVEN } from "@/lib/hourly-fee";
+import { CHECK_IN_TIME } from "@/lib/property-house-hours";
 import { MESSENGER_HREF, type LinkButton, type ToolExchange, replaceMatchingSentences, isEnglishContext } from "./post-process";
 import type { HavenLang } from "./system-prompt";
 
@@ -184,7 +185,8 @@ export function fixCheckoutElevenAmClaims(text: string, lang: HavenLang, guestMe
  * is 3 PM" sentence (which never names a B34 listing) is never touched.
  */
 const B34_LABEL_SOURCE = String.raw`B34|Cozy\s*1\s*-?\s*(?:BR|Bedroom)|Spacious\s*2\s*-?\s*(?:BR|Bedroom)|Original\s+Haven`;
-const THREE_PM_TOKEN_SOURCE = String.raw`3(?::00)?\s*(?:pm|p\.m\.)`;
+// Hour digit comes from the shared DEC-042 module (property-house-hours.ts), not redeclared.
+const THREE_PM_TOKEN_SOURCE = String.raw`${CHECK_IN_TIME.B38.hour12}(?::00)?\s*(?:pm|p\.m\.)`;
 const THREE_PM_CHECKIN_SOURCE = String.raw`\bcheck-?in\b[\s\S]{0,30}\b${THREE_PM_TOKEN_SOURCE}\b|\b${THREE_PM_TOKEN_SOURCE}\b[\s\S]{0,30}\bcheck-?in\b`;
 const B34_CHECKIN_3PM_CLAIM_RE = new RegExp(
   `(?=[\\s\\S]*\\b(?:${B34_LABEL_SOURCE})\\b)(?=[\\s\\S]*(?:${THREE_PM_CHECKIN_SOURCE}))`,

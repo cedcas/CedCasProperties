@@ -60,6 +60,7 @@ import {
   type ReconcileResult,
 } from "@/lib/inventory-groups";
 import { withInventoryLock } from "@/lib/inventory-lock";
+import { syncGuestStayFromBooking } from "@/lib/guest-stay-sync";
 import { computeBookingQuote } from "@/lib/booking-quote";
 import { buildMinNightsRejectionMessage } from "@/lib/promo";
 import {
@@ -926,6 +927,22 @@ export async function commitAmendment(input: {
           heldMessages: review.messages?.held ?? [],
         }),
       },
+    });
+
+    // UGSR one-way sync (Phase 1/P02): the same transaction that commits the amended
+    // Booking row also re-syncs its stay-registry projection, last, so the two can never
+    // drift. `after` already carries the merged guest fields; `updated` the post-write
+    // dates/status.
+    await syncGuestStayFromBooking(tx, {
+      id: booking.id,
+      propertyId: updated.propertyId,
+      guestName: after.guestName,
+      guestEmail: after.guestEmail,
+      guestPhone: after.guestPhone,
+      guests: after.guests,
+      checkIn: updated.checkIn,
+      checkOut: updated.checkOut,
+      status: updated.status,
     });
 
     return { review, updatedAt: updated.updatedAt.toISOString(), blocks, messages };

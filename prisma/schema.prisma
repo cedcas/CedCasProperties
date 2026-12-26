@@ -59,6 +59,9 @@ model Property {
   availabilityBlocks     AvailabilityBlock[]     @relation("BlockTargetProperty")
   sourcedBlocks          AvailabilityBlock[]     @relation("BlockSourceProperty")
   externalCalendarEvents ExternalCalendarEvent[]
+  // Unified Guest Stay Registry (UGSR Phase 1/P02, Dec 2026). Relation field only — no new
+  // columns on Property itself. See GuestStay below.
+  guestStays             GuestStay[]
 }
 
 model Booking {
@@ -100,6 +103,10 @@ model Booking {
   guestMessages         GuestMessage[]
   additionalCharges     AdditionalCharge[]
   derivedBlocks         AvailabilityBlock[] // sibling blocks this booking generated on shared-inventory properties
+  // Unified Guest Stay Registry (UGSR Phase 1/P02, Dec 2026) — one-way projection, kept in
+  // sync by src/lib/guest-stay-sync.ts. Relation field only; the FK + uniqueness live on
+  // GuestStay. Never read by availability.ts or booking-amendment.ts's eligibility logic.
+  guestStay             GuestStay?
 
   @@index([status])
 }
@@ -402,6 +409,9 @@ model ExternalCalendarEvent {
   updatedAt   DateTime  @updatedAt
 
   derivedBlocks AvailabilityBlock[]
+  // Unified Guest Stay Registry (UGSR Phase 1/P02, Dec 2026) — relation field only; see
+  // GuestStay below. Populated by Phase 2 (P03)'s Airbnb iCal sync hook, not Phase 1.
+  guestStay     GuestStay?
 
   @@unique([propertyId, externalUid])
   @@index([propertyId, status, startDate, endDate])
@@ -418,6 +428,94 @@ model ExternalCalendarSyncState {
   lastStatus    String? // ok | fetch_failed | parse_failed | not_configured
   lastError     String?   @db.Text
   eventCount    Int       @default(0)
+  updatedAt     DateTime  @updatedAt
+}
+
+// ─── Unified Guest Stay Registry (UGSR) — Phase 1 (P02), Dec 2026 ───────────
+// One-way projection of Booking / ExternalCalendarEvent — see
+// docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md §3. NEVER consulted by
+// availability.ts, booking-amendment.ts's eligibility logic, or
+// external-calendar-sync.ts: those remain the sole source of truth for reservation
+// lifecycle and date conflicts (DEC-002, unchanged). This table exists only to carry what
+// they have no field for: guest-contact enrichment for non-HIL channels, lock-credential
+// references, welcome messaging, and completeness/provenance tracking for a future
+// external API (Phase 4/P05). Kept in sync by src/lib/guest-stay-sync.ts.
+model GuestStay {
+  id       Int    @id @default(autoincrement())
+  publicId String @unique @default(cuid()) // opaque external-facing id — never expose `id`
+
+  // Source linkage — exactly one of bookingId/externalCalendarEventId is set for a synced
+  // stay; both null only for a "manual" stay with no underlying record. Application-level
+  // invariant enforced in src/lib/guest-stay-sync.ts, same convention as
+  // AvailabilityBlock's "exactly one source ref" comment above.
+  sourceChannel String // "hil" | "airbnb" | "manual" — open string, matches Booking.status's convention
+
+  booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  bookingId Int?     @unique
+
+  externalCalendarEvent   ExternalCalendarEvent? @relation(fields: [externalCalendarEventId], references: [id], onDelete: SetNull)
+  externalCalendarEventId Int?                   @unique
+
+  // Manual merge pointer (admin duplicate resolution, Phase 3/P04). The surviving stay is
+  // never written into by this FK; the merged-away stay is soft-cancelled and points here.
+  mergedIntoStay   GuestStay?  @relation("GuestStayMerge", fields: [mergedIntoStayId], references: [id], onDelete: SetNull)
+  mergedIntoStayId Int?
+  mergedFromStays  GuestStay[] @relation("GuestStayMerge")
+
+  property   Property @relation(fields: [propertyId], references: [id])
+  propertyId Int
+  // Physical house (B34/B38) is deliberately NOT stored — derive at read time via
+  // src/lib/property-house-hours.ts / src/lib/inventory-groups.ts, so this table can never
+  // disagree with InventoryGroup about house mapping.
+
+  guestFirstName String?
+  guestLastName  String?
+  guestPhone     String?
+  guestEmail     String?
+  guestCount     Int?
+
+  checkInDate      DateTime? // UTC midnight, same convention as Booking.checkIn
+  checkOutDate     DateTime? // UTC midnight, EXCLUSIVE, same convention as Booking.checkOut
+  actualCheckInAt  DateTime? // admin-recorded real arrival, if tracked
+  actualCheckOutAt DateTime? // admin-recorded real departure, if tracked
+
+  reservationStatus String  @default("needs_review") // confirmed | cancelled | completed | needs_review — open string
+  needsReviewReason String? @db.Text
+
+  externalReservationCode String? // not available from iCal; manual entry or future email enrichment only
+
+  lockAssignmentStatus String  @default("unassigned") // unassigned | pending | assigned | revoked
+  welcomeMessage       String? @db.Text
+
+  dataCompletenessStatus String  @default("minimal") // complete | partial | minimal
+  fieldProvenance        String? @db.Text // JSON per field: { source, verified, verifiedAt, verifiedBy }
+
+  lastSyncedFromSourceAt DateTime?
+  createdById            Int? // AdminUser.id; plain Int, no relation — same pattern as AvailabilityBlock.createdById
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  accessCredential GuestStayAccessCredential?
+
+  @@index([propertyId, reservationStatus, checkInDate, checkOutDate], map: "GuestStay_property_status_dates_idx")
+  @@index([sourceChannel])
+}
+
+// Deliberately a separate table so the default guest-display API path (Phase 4/P05) never
+// joins to it — PINs must never appear in that response. Vendor-reference-only (Owner
+// decision, Dec 26, 2026): credentialRef is never a plaintext PIN, including a phone-derived
+// SmartLock code (see §9.2 of the spec).
+model GuestStayAccessCredential {
+  id            Int       @id @default(autoincrement())
+  guestStay     GuestStay @relation(fields: [guestStayId], references: [id], onDelete: Cascade)
+  guestStayId   Int       @unique
+  provider      String // "manual" | a future vendor identifier
+  credentialRef String // opaque reference into a vendor system — NEVER a plaintext PIN
+  status        String    @default("unassigned") // unassigned | pending | assigned | revoked | expired
+  assignedAt    DateTime?
+  revokedAt     DateTime?
+  assignedById  Int? // AdminUser.id, plain Int, no relation
+  createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 }
 

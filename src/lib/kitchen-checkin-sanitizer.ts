@@ -11,6 +11,8 @@
  * no escaping concern as long as the replacement text itself never contains a `"` or `\`.
  */
 
+import { CHECK_IN_TIME, getHouseForSlug } from "@/lib/property-house-hours";
+
 // ── Stove (gas) → induction cooktop ─────────────────────────────────────────
 
 /**
@@ -40,16 +42,15 @@ export function rewriteStoveToInduction(text: string): string {
 // ── B34-only: stale 3 PM check-in → 2:00 PM ─────────────────────────────────
 
 /** B34 = Original Haven in Lipa (Cozy 1BR, Spacious 2BR) — check-in 2:00 PM. Never B38/Mickey
- * (`mickey-in-lipa--*`), whose check-in genuinely is 3:00 PM. */
-const B34_SLUGS = new Set(["cozy-1-bedroom", "spacious-2-bedroom"]);
-
-const THREE_PM_SOURCE = String.raw`3(?::00)?\s*[Pp]\.?[Mm]\.?\b`;
+ * (`mickey-in-lipa--*`), whose check-in genuinely is 3:00 PM. House/hour facts come from the
+ * shared DEC-042 module (property-house-hours.ts) rather than being redeclared here. */
+const THREE_PM_SOURCE = String.raw`${CHECK_IN_TIME.B38.hour12}(?::00)?\s*[Pp]\.?[Mm]\.?\b`;
 const CHECKIN_WORD_SOURCE = String.raw`check-?in`;
 
 /** "3:00 PM" -> "2:00 PM", "3 PM" -> "2 PM", "3pm" -> "2pm", "3PM" -> "2PM" — only the
  * leading digit changes, so the surrounding style (colon, spacing, case) is preserved. */
 function normalizeThreeToTwo(match: string): string {
-  return match.replace(/^3/, "2");
+  return match.replace(new RegExp(`^${CHECK_IN_TIME.B38.hour12}`), String(CHECK_IN_TIME.B34.hour12));
 }
 
 // No trailing `\b` after `check-?in` — this must also match a JSON field key sitting right
@@ -66,7 +67,7 @@ const THREE_PM_BEFORE_CHECKIN_RE = new RegExp(`(${THREE_PM_SOURCE})([\\s\\S]{0,3
  * sitting right before its value (`"checkInTime":"3:00 PM onwards"`).
  */
 export function rewriteB34CheckInTime(text: string, slug: string): string {
-  if (!B34_SLUGS.has(slug)) return text;
+  if (getHouseForSlug(slug) !== "B34") return text;
   return text
     .replace(CHECKIN_BEFORE_3PM_RE, (_m, lead: string, time: string) => `${lead}${normalizeThreeToTwo(time)}`)
     .replace(THREE_PM_BEFORE_CHECKIN_RE, (_m, time: string, tail: string) => `${normalizeThreeToTwo(time)}${tail}`);

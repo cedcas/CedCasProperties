@@ -22,6 +22,7 @@ import {
   PAID_UNAVAILABLE_CODE,
 } from "@/lib/paid-unavailable";
 import { reconcileBookingDerivedBlocks } from "@/lib/inventory-groups";
+import { syncGuestStayFromBooking } from "@/lib/guest-stay-sync";
 import { materializeScheduledMessagesForBooking, flushDueScheduledMessages } from "@/lib/scheduler";
 import { sendBookingConfirmedMeasurementEvent } from "@/lib/ga4-measurement-protocol";
 import { Prisma } from "@prisma/client";
@@ -432,6 +433,14 @@ export async function POST(req: NextRequest) {
     await reconcileBookingDerivedBlocks(booking.id);
   } catch (err) {
     console.error("[bookings] inventory-group propagation failed:", err);
+  }
+
+  // UGSR one-way sync (Phase 1/P02): best-effort, same convention as the reconciliation
+  // call above — a failure here must not fail a paid booking.
+  try {
+    await syncGuestStayFromBooking(prisma, booking.id);
+  } catch (err) {
+    console.error("[bookings] guest-stay sync failed:", err);
   }
 
   // Checkout-abandonment tracking: mark the payment-screen attempt as completed so no
