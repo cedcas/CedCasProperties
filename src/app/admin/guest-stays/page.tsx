@@ -107,13 +107,22 @@ export default async function GuestStaysPage({ searchParams }: { searchParams: P
           <h1 className="font-serif font-semibold text-charcoal text-[1.8rem]">Guest Stays</h1>
           <p className="text-charcoal/45 text-[14px] mt-1">{total} stay{total !== 1 ? "s" : ""} in this view</p>
         </div>
-        <Link
-          href="/admin/guest-stays/new"
-          className="flex items-center gap-2 bg-forest text-white px-4 py-2.5 rounded-[10px] text-[13.5px] font-medium hover:bg-forest/90 transition-colors shadow-sm"
-        >
-          <i className="fa-solid fa-plus text-[12px]" />
-          Add Manual Stay
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/admin/guest-stays/api-clients"
+            className="flex items-center gap-2 bg-white border border-black/[.1] text-charcoal px-4 py-2.5 rounded-[10px] text-[13.5px] font-medium hover:bg-black/[.03] transition-colors"
+          >
+            <i className="fa-solid fa-key text-[12px]" />
+            API Clients
+          </Link>
+          <Link
+            href="/admin/guest-stays/new"
+            className="flex items-center gap-2 bg-forest text-white px-4 py-2.5 rounded-[10px] text-[13.5px] font-medium hover:bg-forest/90 transition-colors shadow-sm"
+          >
+            <i className="fa-solid fa-plus text-[12px]" />
+            Add Manual Stay
+          </Link>
+        </div>
       </div>
 
       {/* View tabs */}

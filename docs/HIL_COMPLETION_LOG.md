@@ -4,6 +4,82 @@
 
 ---
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 4/P05 — Secure Guest Stay v1 API (feat/ugsr-phase-4-api)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-4-api` (from `origin/dev` at `80bfb57`, after
+Phase 3/P04 merged via PR #152). **One additive migration — not applied to any
+database. MVP complete** (Phases 0.5–4 of the UGSR spec). See [DEC-046](HIL_DECISIONS.md).
+
+### Outcome
+Implements Phase 4 (P05) of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §7) — the Secure Guest Stay v1 API,
+its credential model, and the admin UI that issues/revokes credentials for it.
+
+- **Migration** `prisma/migrations/20261226140000_add_guest_stay_api_clients/`: three new,
+  additive tables — `ApiClient` (revocable external-client credential), `ApiClientProperty`
+  (explicit property-scoping join table), `ApiAccessLog` (doubles as rate-limit counter and
+  audit trail, same dual-purpose precedent as `HavenChatUsage`). Zero changes to any
+  existing table.
+- **`src/lib/guest-stay-api.ts`** (new): token mint (`generateApiClientCredential`) and
+  parse (`parseBearerToken`/`parseApiToken`) for the `<hil_live_|hil_test_><clientKey>.
+  <secret>` format; `hashApiSecret`/`timingSafeEqualHex` (sha256 + constant-time compare,
+  not bcrypt — the secret is machine-generated and high-entropy); `authorizeApiClient`
+  (one indexed `clientKey` lookup, `revokedAt` re-checked on every call, no caching
+  anywhere); `checkApiRateLimit` (60/min per authenticated client, 30/min per hashed IP
+  for calls that never resolved to a client); `writeApiAccessLog`/`getApiRequestIpHash`
+  (reuses `hashIp()`/`getClientIp()` from `src/lib/haven/rate-limit.ts` directly — one
+  salted-SHA-256 posture, not a second implementation); `resolvePropertyOccupancy` (reuses
+  `computeOccupancyStatus` from `src/lib/guest-stay.ts` unchanged, plus the
+  `AvailabilityBlock.reason`-based maintenance/vacant mapping); `buildByPropertyPayload`/
+  `buildByHouseListing`/`buildByHousePayload` (minimal-payload builders); `apiJson` (sets
+  `Cache-Control: private, no-store` on every response).
+- **External API routes**: `GET /api/v1/guest-stays/by-property/[propertySlug]` and
+  `GET /api/v1/guest-stays/by-house/[houseCode]` — both outside `src/middleware.ts`'s
+  `/admin/:path*` matcher, so no admin-login redirect interferes. Every auth failure
+  (missing header, malformed token, wrong-environment prefix, unknown `clientKey`, wrong
+  secret, revoked client) returns the identical `401 { error: "Unauthorized.", code:
+  "UNAUTHORIZED" }` — a deliberate hardening of the spec's own §7.9 illustrative example,
+  which had differentiated the revoked-client message (see DEC-046). An unknown property
+  slug/house code and a real-but-out-of-scope one return the identical `403
+  FORBIDDEN_PROPERTY`. `by-house` returns only the member listings the client is scoped
+  to, never the others.
+- **Admin API-client management**: `GET/POST /api/admin/guest-stays/api-clients` (list;
+  create — returns the bearer token once, never persisted/logged in plaintext, one
+  `AdminLog` row), `POST /api/admin/guest-stays/api-clients/[id]/revoke` (sets
+  `revokedAt`, 409 if already revoked, one `AdminLog` row), `GET
+  /api/admin/guest-stays/api-clients/[id]/logs` (read-only tail, resolves `propertyId` →
+  slug via a small batch lookup since `ApiAccessLog.propertyId` has no FK). No edit-scope
+  route, by design (§7.8) — narrowing/widening scope is revoke-and-recreate. `/admin/
+  guest-stays/api-clients` page + `ApiClientsManager.tsx` (create form, one-time token
+  display with copy button, client list with revoke confirmation, a logs drawer); an "API
+  Clients" link added from `/admin/guest-stays`.
+- **Documentation**: `docs/claude/HIL_API_Guest_Stays_v1.md` — both endpoints, auth
+  header/token format, scoping rules, minimal payloads, error codes, rate limits,
+  `Cache-Control`, and the SmartLock/PII exclusion list, synthetic examples only.
+- Test coverage: `guest-stay-api.test.ts` (33 — token parse/generate/hash/compare,
+  `authorizeApiClient`, `checkApiRateLimit`, `writeApiAccessLog`, `resolvePropertyOccupancy`
+  including a defense-in-depth needs_review/merged-away case, payload builders,
+  `formatManilaIso`), `guest-stay-api-routes.test.ts` (11 — uniform 401 across every
+  failure mode, identical 403 for unknown vs. unscoped property/house, B34-only client
+  denied `by-house/B38` and scoped correctly on `by-house/B34`, 429 + `rate_limited` log,
+  `ipHash`-only audit rows, `Cache-Control` header, the response-shape PII-exclusion
+  contract test), `guest-stay-api-admin-clients.test.ts` (14 — permission gating,
+  secret-shown-once-never-persisted, revoke idempotency/409, `AdminLog` wiring, read-only
+  log tail with no raw IP). All pre-existing tests (including the one-way invariant test)
+  pass unmodified.
+
+### Deferred / not done
+- Phase 5/P06 (Airbnb email enrichment) is out of scope for this PR, per the task.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is required before any UGSR phase reaches production.
+- `npm run test:migrations` and `npm run build` were not run (DB-touching / explicitly
+  disallowed for this task) — `npx prisma validate` and `npx prisma generate` passed
+  offline instead.
+
+---
+
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 3/P04 (feat/ugsr-phase-3-admin)
 
 Area: Website

@@ -2513,6 +2513,105 @@ implementation choices worth recording:
 
 ---
 
+## DEC-046 — Unified Guest Stay Registry (UGSR) Phase 4 (P05): Secure Guest Stay v1 API — first versioned external API, token format, zero-cache revocation, property/house scoping, minimal payload, rate limiting
+
+Date: 2026-12-26
+Status: Active. Built on `feat/ugsr-phase-4-api`. PR not yet opened. New migration
+(additive) — see Implications. Not applied to any database. **MVP complete** (Phases
+0.5–4 of the UGSR spec).
+Area: Website (external API / security)
+
+### Decision
+
+Per the Owner-approved planning specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §7, all 14 §12 decisions accepted
+2026-12-26), this PR implements Phase 4/P05: the `ApiClient`/`ApiClientProperty`/
+`ApiAccessLog` schema, the external `GET /api/v1/guest-stays/by-property/{slug}` and
+`GET /api/v1/guest-stays/by-house/{houseCode}` endpoints, the admin API-client
+management UI/routes, and the API documentation
+(`docs/claude/HIL_API_Guest_Stays_v1.md`). This is the **first versioned, externally
+authenticated API surface in this repo**.
+
+- **One additive migration**:
+  `prisma/migrations/20261226140000_add_guest_stay_api_clients/` adds three brand-new
+  tables (`ApiClient`, `ApiClientProperty`, `ApiAccessLog`) — zero `DROP`/`RENAME`/
+  narrowing, no existing table touched. **Not applied to any database by this PR**
+  (DEC-026).
+- **Token format**: `<prefix><clientKey>.<secret>`, prefix `hil_live_` in production,
+  `hil_test_` everywhere else. When `VERCEL_ENV` is set, it alone decides (`VERCEL_ENV ===
+  "production"`); `NODE_ENV === "production"` is only the fallback when `VERCEL_ENV` is
+  unset — Next.js sets `NODE_ENV=production` for every Vercel build including Preview, so
+  checking `NODE_ENV` whenever `VERCEL_ENV` is already available would wrongly mint/accept
+  `hil_live_` on `dev.haveninlipa.com` (a Preview deploy). A token minted in one environment
+  is never valid in the other. `clientKey` is a random, non-secret, indexed lookup id (one Prisma
+  `findUnique`, O(1)); only `sha256(secret + perClientSalt)` is ever persisted
+  (`src/lib/guest-stay-api.ts`), matching the `hashIp()` "hash what doesn't need
+  brute-force resistance" posture already used for Haven's rate limiter, not bcrypt (the
+  secret is high-entropy and machine-generated, unlike a human-chosen `AdminUser`
+  password).
+- **Zero-cache revocation**: `ApiClient.revokedAt` is checked from the DB on every single
+  call (`authorizeApiClient`) — there is no cache of "is this client valid" anywhere, so a
+  revoked client's token is rejected on its very next call, with no propagation delay.
+- **Uniform 401, deliberately stricter than the spec's own §7.9 illustrative example.**
+  The spec's synthetic example differentiates a revoked client's message ("This client's
+  credentials have been revoked.") from other auth failures. This PR's task authorization
+  explicitly hardened that into a single uniform body —
+  `{ "error": "Unauthorized.", "code": "UNAUTHORIZED" }` — for every failure mode: missing
+  header, malformed token, wrong-environment prefix, unknown `clientKey`, wrong secret,
+  and revoked client all collapse to the exact same response, so a caller can never learn
+  *why* a token was rejected. Recorded here as a deliberate deviation from the spec text,
+  not an oversight.
+- **Property/house scoping is a hard authorization boundary**, not display scoping:
+  `ApiClientProperty` is an explicit join table (unlike `DiscountCode`/`QuickReply`'s
+  loose `propertyIds` JSON-array convention), checked server-side on every call. An
+  unknown property slug and a real-but-out-of-scope property both return the identical
+  `403 FORBIDDEN_PROPERTY`; same for an unknown house code vs. a real house the client has
+  zero scoped members of — never distinguished, so a client can never enumerate valid
+  slugs/codes it has no access to.
+- **Minimal payload, SmartLock exclusion enforced in code, not just by convention**: the
+  default `by-property`/`by-house` response is `{ propertyId, occupancyStatus, guest?:
+  { firstName }, checkOutDate?, asOf }` — no last name, phone (including last-4 digits),
+  email, financial data, admin notes, `credentialRef`, `lockAssignmentStatus`,
+  `welcomeMessage`, `externalReservationCode`, `fieldProvenance`, or `bookingId`, ever.
+  `resolvePropertyOccupancy()`'s Prisma `select` only pulls the fields the payload
+  builders can use, and the builders themselves destructure named fields rather than
+  spreading a row — a response-shape contract test
+  (`src/lib/__tests__/guest-stay-api-routes.test.ts`) feeds a stay carrying every excluded
+  field plus an attached credential and asserts none of it appears anywhere in the
+  serialized JSON, as defense-in-depth against a future `select` regression.
+- **`needs_review`/`cancelled`/merged-away stays are never surfaced as authorized
+  occupancy** — `resolvePropertyOccupancy()`'s query filters to `reservationStatus:
+  "confirmed", mergedIntoStayId: null`, and a second unit test feeds a non-confirmed /
+  merged-away row directly into the function (simulating a future query regression) to
+  prove it still reports `vacant`.
+- **`maintenance` vs. `vacant`** reuses the existing `AvailabilityBlock.reason` family —
+  only `maintenance`, `repair`, `deep_cleaning`, `pest_control` map to the API's
+  `maintenance` status; every other reason (`owner_use`, `temporary_hold`,
+  `personal_reservation`, `other`, `inventory_group`) reports `vacant` to this API, since
+  none of them mean "an authorized guest is present" and the API's occupancy enum has no
+  slot for "owner is here." An active authorized stay always takes precedence over a
+  maintenance block (checked first, short-circuits before the block query result is used).
+- **Rate limiting and audit share one table** (`ApiAccessLog`), the same dual-purpose
+  precedent as `HavenChatUsage`: 60 requests/minute per authenticated client, 30
+  requests/minute per hashed IP for calls that never resolved to a valid client (the
+  brute-force guard). Every call — success or denied — writes exactly one row; `ipHash` is
+  a salted SHA-256 of the caller's IP (reusing `hashIp()`/`getClientIp()` from
+  `src/lib/haven/rate-limit.ts` directly rather than a second salt/implementation); the
+  raw IP is never stored.
+- Every response, success or error, carries `Cache-Control: private, no-store` —
+  occupancy state is access-sensitive, unlike `properties.json`'s public CDN cache.
+- **Admin side** (`/admin/guest-stays/api-clients`, `checkPermission("guestStays")`):
+  create (name + properties → token shown once, never persisted/logged in plaintext,
+  one `AdminLog` row), revoke (sets `revokedAt`, one `AdminLog` row, 409 if already
+  revoked), and a read-only recent-access-log tail. **No edit-scope route** — narrowing or
+  widening a client's property scope is revoke-and-recreate at MVP (§7.8), matching the
+  spec exactly.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is still required before Phases 2–4 of UGSR reach production, same as every prior
+  phase's addendum has flagged.
+
+---
+
 ## Migrated SEO Decisions
 
 Folded in verbatim (summary form; full text preserved) from the shared `/VSCode/seo`
