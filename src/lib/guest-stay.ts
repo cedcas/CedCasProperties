@@ -395,6 +395,22 @@ const NO_AMBIGUITY: ExternalEventAmbiguityContext = {
   hasRemovedCandidateWithSameCode: false,
 };
 
+const OVERLAPPING_UNLINKED_REASON =
+  "Possible duplicate: an existing unlinked Airbnb stay on this property overlaps these dates";
+const REMOVED_SAME_CODE_REASON =
+  "Possible duplicate: another Airbnb stay with the same reservation code was previously cancelled on this property";
+
+/**
+ * True when a GuestStay's `needsReviewReason` records a duplicate/ambiguity finding (§5.3,
+ * §12 item 12) rather than some other `needs_review` cause (e.g. an unclassified SUMMARY or
+ * a changed-to-owner-block event). An ambiguity flag is a one-way door — only an admin
+ * action (Phase 3) may clear it — so callers use this to recognize and preserve it across
+ * sync runs instead of letting a fresh classification silently paper over it.
+ */
+export function isAmbiguityNeedsReviewReason(reason: string | null | undefined): boolean {
+  return reason === OVERLAPPING_UNLINKED_REASON || reason === REMOVED_SAME_CODE_REASON;
+}
+
 /**
  * Builds the GuestStay write plan for one active ExternalCalendarEvent — pure, no DB. Mirrors
  * `planGuestStayFromBooking`'s shape, but an Airbnb iCal event never carries guest identity
@@ -406,8 +422,12 @@ const NO_AMBIGUITY: ExternalEventAmbiguityContext = {
  *   rather than deleted — unless already `cancelled`, which is left alone.
  * - `unclassified` (including empty/missing SUMMARY): always creates or keeps a row,
  *   `needs_review` with a reason — never silently dropped, never silently treated as a guest.
- * - `guest_reservation`: `confirmed`, unless the ambiguity context flags a possible duplicate
- *   on creation, in which case it's `needs_review` instead (never auto-merged, §12 item 12).
+ * - `guest_reservation`: `confirmed`, unless the ambiguity context flags a possible duplicate,
+ *   in which case it's `needs_review` instead (never auto-merged, §12 item 12). Once a row
+ *   carries an ambiguity `needs_review` reason — on creation, on a later sync that newly
+ *   detects the ambiguity, or carried through a cancel-then-revive cycle — every subsequent
+ *   sync preserves it verbatim regardless of what the ambiguity context says this run; only
+ *   an admin action (Phase 3) clears it.
  *
  * Returns `{ action: "none" }` when nothing needs to change, so the caller can skip the write
  * entirely — idempotent re-runs do not churn `updatedAt`.
@@ -466,22 +486,29 @@ export function planGuestStayFromExternalEvent(
     nextProvenance.externalReservationCode = { source: "airbnb_ical", verified: false };
   }
 
-  const reservationStatus = classification.kind === "guest_reservation" ? "confirmed" : "needs_review";
-  const needsReviewReason = classification.kind === "unclassified" ? classification.reason : null;
+  let reservationStatus = classification.kind === "guest_reservation" ? "confirmed" : "needs_review";
+  let needsReviewReason = classification.kind === "unclassified" ? classification.reason : null;
+
+  if (classification.kind === "guest_reservation") {
+    const priorAmbiguityReason =
+      existing && isAmbiguityNeedsReviewReason(existing.needsReviewReason) ? existing.needsReviewReason : null;
+
+    if (priorAmbiguityReason) {
+      // One-way door: a prior ambiguity flag is never silently recomputed away — only an
+      // admin action (Phase 3) clears it, even if this run's ambiguity context no longer
+      // detects a conflict (e.g. the other candidate was itself just cancelled/merged).
+      reservationStatus = "needs_review";
+      needsReviewReason = priorAmbiguityReason;
+    } else if (ambiguity.hasOverlappingUnlinkedCandidate) {
+      reservationStatus = "needs_review";
+      needsReviewReason = OVERLAPPING_UNLINKED_REASON;
+    } else if (parsedCode && ambiguity.hasRemovedCandidateWithSameCode) {
+      reservationStatus = "needs_review";
+      needsReviewReason = REMOVED_SAME_CODE_REASON;
+    }
+  }
 
   if (!existing) {
-    let finalStatus = reservationStatus;
-    let finalReason = needsReviewReason;
-    if (classification.kind === "guest_reservation") {
-      if (ambiguity.hasOverlappingUnlinkedCandidate) {
-        finalStatus = "needs_review";
-        finalReason = "Possible duplicate: an existing unlinked Airbnb stay on this property overlaps these dates";
-      } else if (parsedCode && ambiguity.hasRemovedCandidateWithSameCode) {
-        finalStatus = "needs_review";
-        finalReason =
-          "Possible duplicate: another Airbnb stay with the same reservation code was previously cancelled on this property";
-      }
-    }
     return {
       action: "create",
       payload: {
@@ -490,8 +517,8 @@ export function planGuestStayFromExternalEvent(
         propertyId: event.propertyId,
         checkInDate,
         checkOutDate,
-        reservationStatus: finalStatus,
-        needsReviewReason: finalReason,
+        reservationStatus,
+        needsReviewReason,
         externalReservationCode: parsedCode,
         dataCompletenessStatus: computeDataCompleteness({
           guestFirstName: null,

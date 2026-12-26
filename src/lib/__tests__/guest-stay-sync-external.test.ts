@@ -29,8 +29,15 @@ interface FakeGuestStayRow {
   lastSyncedFromSourceAt: Date | null;
 }
 
+interface FakeExternalEventRow {
+  id: number;
+  propertyId: number;
+  status: string;
+}
+
 class FakeDb {
   rows: FakeGuestStayRow[] = [];
+  externalEvents: FakeExternalEventRow[] = [];
   private nextId = 1;
 
   seed(overrides: Partial<FakeGuestStayRow> = {}): FakeGuestStayRow {
@@ -59,32 +66,55 @@ class FakeDb {
     return row;
   }
 
+  /** Seeds a bare ExternalCalendarEvent row — only `status`/`propertyId` matter to the sweep. */
+  seedExternalEvent(overrides: Partial<FakeExternalEventRow> = {}): FakeExternalEventRow {
+    const row: FakeExternalEventRow = { id: this.nextId++, propertyId: 7, status: "active", ...overrides };
+    this.externalEvents.push(row);
+    return row;
+  }
+
   guestStay = {
     findUnique: async ({ where }: { where: { externalCalendarEventId: number } }) =>
       this.rows.find((r) => r.externalCalendarEventId === where.externalCalendarEventId) ?? null,
     findMany: async ({
       where,
     }: {
-      where: { propertyId: number; sourceChannel: string; externalCalendarEventId: null; reservationStatus: { not: string } };
+      where: {
+        propertyId: number;
+        sourceChannel: string;
+        externalCalendarEventId?: null | { in: number[] };
+        reservationStatus: { not: string };
+      };
     }) =>
-      this.rows.filter(
-        (r) =>
-          r.propertyId === where.propertyId &&
-          r.sourceChannel === where.sourceChannel &&
-          r.externalCalendarEventId === null &&
-          r.reservationStatus !== where.reservationStatus.not
-      ),
+      this.rows.filter((r) => {
+        if (r.propertyId !== where.propertyId) return false;
+        if (r.sourceChannel !== where.sourceChannel) return false;
+        if (r.reservationStatus === where.reservationStatus.not) return false;
+        const idFilter = where.externalCalendarEventId;
+        if (idFilter === null) return r.externalCalendarEventId === null;
+        if (idFilter && "in" in idFilter) {
+          return r.externalCalendarEventId !== null && idFilter.in.includes(r.externalCalendarEventId);
+        }
+        return true;
+      }),
     findFirst: async ({
       where,
     }: {
-      where: { propertyId: number; sourceChannel: string; reservationStatus: string; externalReservationCode: string };
+      where: {
+        propertyId: number;
+        sourceChannel: string;
+        reservationStatus: string;
+        externalReservationCode: string;
+        externalCalendarEventId?: { not: number };
+      };
     }) =>
       this.rows.find(
         (r) =>
           r.propertyId === where.propertyId &&
           r.sourceChannel === where.sourceChannel &&
           r.reservationStatus === where.reservationStatus &&
-          r.externalReservationCode === where.externalReservationCode
+          r.externalReservationCode === where.externalReservationCode &&
+          (where.externalCalendarEventId === undefined || r.externalCalendarEventId !== where.externalCalendarEventId.not)
       ) ?? null,
     create: async ({ data }: { data: Omit<FakeGuestStayRow, "id"> }) => {
       const row: FakeGuestStayRow = { id: this.nextId++, ...data };
@@ -103,6 +133,13 @@ class FakeDb {
       Object.assign(row, data);
       return row;
     },
+  };
+
+  externalCalendarEvent = {
+    findMany: async ({ where }: { where: { propertyId: number; status: string } }) =>
+      this.externalEvents
+        .filter((e) => e.propertyId === where.propertyId && e.status === where.status)
+        .map((e) => ({ id: e.id })),
   };
 }
 
@@ -184,15 +221,10 @@ describe("reconcileGuestStaysFromExternalEvents", () => {
     expect(db.rows[0].reservationStatus).toBe("confirmed");
   });
 
-  it("a simulated fetch failure (no call at all) leaves existing GuestStay rows unchanged", async () => {
-    // There's nothing to call in this module on a fetch failure — external-calendar-sync.ts
-    // never calls this hook on fetch_failed/parse_failed. Proven here by simply not calling
-    // it and asserting the seeded row is untouched.
-    const db = new FakeDb();
-    db.seed({ externalCalendarEventId: 999, reservationStatus: "confirmed" });
-    const before = JSON.stringify(db.rows);
-    expect(JSON.stringify(db.rows)).toBe(before);
-  });
+  // A fetch-failure acceptance test belongs where the fetch actually happens — see
+  // external-calendar-sync-fetch-safety.test.ts, which drives the real `syncPropertyFeed`
+  // (mocked fetch + prisma) and asserts this hook is never called on fetch_failed/
+  // parse_failed and existing rows are left untouched.
 
   it("captures the reservation code from DESCRIPTION and never the phone last-4 digits", async () => {
     const db = new FakeDb();
@@ -287,5 +319,154 @@ describe("reconcileGuestStaysFromExternalEvents", () => {
 
     await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
     expect(db.rows[0]).toEqual(before);
+  });
+
+  // ── Ambiguity flags are a one-way door (follow-up review fix) ──────────────────────────
+  describe("a duplicate/ambiguity needs_review flag survives later syncs", () => {
+    it("is not recomputed back to confirmed on the very next sync, once flagged on creation", async () => {
+      const db = new FakeDb();
+      db.seed({
+        propertyId: 7,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: null,
+        reservationStatus: "confirmed",
+        checkInDate: d("2026-12-19T00:00:00Z"),
+        checkOutDate: d("2026-12-22T00:00:00Z"),
+      });
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
+      const flagged = db.rows.find((r) => r.externalCalendarEventId === 501)!;
+      expect(flagged.reservationStatus).toBe("needs_review");
+      const reason = flagged.needsReviewReason;
+
+      // Re-sync the same unchanged event. The classification alone would recompute
+      // "confirmed" — the flag must survive anyway.
+      await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
+      expect(flagged.reservationStatus).toBe("needs_review");
+      expect(flagged.needsReviewReason).toBe(reason);
+    });
+
+    it("flags an existing confirmed, already-linked row when a conflicting candidate appears on a LATER sync", async () => {
+      const db = new FakeDb();
+      // First sync: no conflicting candidate yet, so the row is created confirmed.
+      await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
+      const row = db.rows.find((r) => r.externalCalendarEventId === 501)!;
+      expect(row.reservationStatus).toBe("confirmed");
+
+      // An unlinked, overlapping Airbnb stay shows up afterwards (e.g. a separate manual or
+      // re-imported row) — simulating a conflict that didn't exist when this row was first
+      // created.
+      db.seed({
+        propertyId: 7,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: null,
+        reservationStatus: "confirmed",
+        checkInDate: d("2026-12-19T00:00:00Z"),
+        checkOutDate: d("2026-12-22T00:00:00Z"),
+      });
+
+      // Re-sync the same (otherwise unchanged) event — must move to needs_review now,
+      // never silently stay confirmed just because it was already linked.
+      await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
+      expect(row.reservationStatus).toBe("needs_review");
+      expect(row.needsReviewReason).toMatch(/duplicate/i);
+    });
+
+    it("a cancelled-then-revived row keeps its prior duplicate flag instead of reviving to confirmed", async () => {
+      const db = new FakeDb();
+      const conflict = db.seed({
+        propertyId: 7,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: null,
+        reservationStatus: "confirmed",
+        checkInDate: d("2026-12-19T00:00:00Z"),
+        checkOutDate: d("2026-12-22T00:00:00Z"),
+      });
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
+      const row = db.rows.find((r) => r.externalCalendarEventId === 501)!;
+      expect(row.reservationStatus).toBe("needs_review");
+      const reason = row.needsReviewReason;
+
+      // The event disappears from the feed — the row is cancelled (never deleted).
+      await reconcileGuestStaysFromExternalEvents(7, { active: [], removedIds: [501] }, db as never);
+      expect(row.reservationStatus).toBe("cancelled");
+      expect(row.needsReviewReason).toBe(reason); // untouched by cancellation
+
+      // The conflicting candidate is gone too (e.g. it was separately resolved) by the time
+      // the event reappears — the ambiguity context this run would come back clean, but the
+      // prior flag must still win.
+      conflict.reservationStatus = "cancelled";
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [activeEvent()], removedIds: [] }, db as never);
+      expect(row.reservationStatus).toBe("needs_review");
+      expect(row.needsReviewReason).toBe(reason);
+    });
+  });
+
+  // ── Orphan sweep (follow-up review fix) ─────────────────────────────────────────────────
+  describe("cancels an Airbnb GuestStay orphaned by an earlier removed event", () => {
+    it("cancels a non-cancelled row whose linked event is already status: removed, even with no active/removedIds work this run", async () => {
+      const db = new FakeDb();
+      db.seedExternalEvent({ id: 999, propertyId: 7, status: "removed" });
+      const orphan = db.seed({
+        propertyId: 7,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: 999,
+        reservationStatus: "confirmed",
+      });
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [], removedIds: [] }, db as never);
+
+      expect(orphan.reservationStatus).toBe("cancelled");
+    });
+
+    it("does not touch a row whose linked event is still active", async () => {
+      const db = new FakeDb();
+      db.seedExternalEvent({ id: 998, propertyId: 7, status: "active" });
+      const row = db.seed({
+        propertyId: 7,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: 998,
+        reservationStatus: "confirmed",
+      });
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [], removedIds: [] }, db as never);
+
+      expect(row.reservationStatus).toBe("confirmed");
+    });
+
+    it("is idempotent — a second sweep does not write again to an already-cancelled row", async () => {
+      const db = new FakeDb();
+      db.seedExternalEvent({ id: 999, propertyId: 7, status: "removed" });
+      const orphan = db.seed({
+        propertyId: 7,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: 999,
+        reservationStatus: "confirmed",
+      });
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [], removedIds: [] }, db as never);
+      expect(orphan.reservationStatus).toBe("cancelled");
+      const before = { ...orphan };
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [], removedIds: [] }, db as never);
+      expect(orphan).toEqual(before);
+    });
+
+    it("never touches another property's orphaned row", async () => {
+      const db = new FakeDb();
+      db.seedExternalEvent({ id: 999, propertyId: 8, status: "removed" });
+      const otherPropertyRow = db.seed({
+        propertyId: 8,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: 999,
+        reservationStatus: "confirmed",
+      });
+
+      await reconcileGuestStaysFromExternalEvents(7, { active: [], removedIds: [] }, db as never);
+
+      expect(otherPropertyRow.reservationStatus).toBe("confirmed");
+    });
   });
 });

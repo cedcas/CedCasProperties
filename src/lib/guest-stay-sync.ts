@@ -24,6 +24,7 @@ import {
   planGuestStayCancellationFromRemovedExternalEvent,
   classifyExternalCalendarSummary,
   extractAirbnbReservationCode,
+  isAmbiguityNeedsReviewReason,
   type BookingForGuestStay,
   type ExternalEventForGuestStay,
   type ExternalEventAmbiguityContext,
@@ -172,6 +173,10 @@ export interface ExternalEventGuestStaySyncInput {
  * creates a row from a derived sibling `AvailabilityBlock` (it only ever consumes the
  * property's own `active`/`removedIds` lists, which the caller builds from that property's
  * own ExternalCalendarEvent rows only).
+ *
+ * Also sweeps, every call, for any non-cancelled Airbnb GuestStay whose linked event is
+ * currently `removed` in the DB but was missed by a prior run's `removedIds` handling (e.g.
+ * a reconciliation that threw before finishing) — see the sweep at the end of this function.
  */
 export async function reconcileGuestStaysFromExternalEvents(
   propertyId: number,
@@ -189,10 +194,15 @@ export async function reconcileGuestStaysFromExternalEvents(
       hasRemovedCandidateWithSameCode: false,
     };
 
-    // Duplicate-prevention lookups (§5.3, §12 item 12) only matter when we're about to
-    // create a brand-new confirmed guest reservation — an existing row already has its own
-    // identity, and an owner-block/unclassified event never gets auto-created as a guest.
-    if (!existing && classifyExternalCalendarSummary(event.summary).kind === "guest_reservation") {
+    // Duplicate-prevention lookups (§5.3, §12 item 12) matter both on creation AND on a
+    // later sync of an already-linked row — a conflicting candidate can appear after this
+    // row was first created (e.g. an unlinked Airbnb stay overlapping its dates shows up on
+    // a later run). Skipped only when the row already carries an ambiguity flag: that flag
+    // is a one-way door (planGuestStayFromExternalEvent never clears it on its own), so
+    // recomputing it here would be wasted work, never a correctness fork. An owner-block or
+    // unclassified event is still never auto-created/flagged as a guest reservation.
+    const alreadyAmbiguityFlagged = existing !== null && isAmbiguityNeedsReviewReason(existing.needsReviewReason);
+    if (!alreadyAmbiguityFlagged && classifyExternalCalendarSummary(event.summary).kind === "guest_reservation") {
       const unlinkedCandidates = await db.guestStay.findMany({
         where: {
           propertyId,
@@ -209,8 +219,17 @@ export async function reconcileGuestStaysFromExternalEvents(
       const code = extractAirbnbReservationCode(event.description);
       let hasRemovedCandidateWithSameCode = false;
       if (code) {
+        // Exclude this event's own row: on a revival/update it may itself be the cancelled,
+        // same-code row (its own prior removal), which must never count as a duplicate of
+        // itself.
         const removedCandidate = await db.guestStay.findFirst({
-          where: { propertyId, sourceChannel: "airbnb", reservationStatus: "cancelled", externalReservationCode: code },
+          where: {
+            propertyId,
+            sourceChannel: "airbnb",
+            reservationStatus: "cancelled",
+            externalReservationCode: code,
+            externalCalendarEventId: { not: event.id },
+          },
           select: { id: true },
         });
         hasRemovedCandidateWithSameCode = removedCandidate !== null;
@@ -237,6 +256,37 @@ export async function reconcileGuestStaysFromExternalEvents(
     const plan = planGuestStayCancellationFromRemovedExternalEvent(existing);
     if (plan.action === "cancel") {
       await db.guestStay.update({ where: { externalCalendarEventId: eventId }, data: plan.payload });
+    }
+  }
+
+  // Sweep for orphans: a non-cancelled Airbnb GuestStay whose linked ExternalCalendarEvent
+  // is currently `removed` but was never cancelled here — e.g. a prior run's reconciliation
+  // threw (the isolated try/catch in external-calendar-sync.ts) after the event was already
+  // marked removed, or this code shipped after some events were already removed. Cancelled,
+  // never deleted; idempotent (only rows not already `cancelled` are touched, so a repeated
+  // sweep writes nothing). An event that merely aged out of the feed and stays `active` in
+  // the DB is untouched — this only ever looks at events already `status: "removed"`.
+  const removedEvents = await db.externalCalendarEvent.findMany({
+    where: { propertyId, status: "removed" },
+    select: { id: true },
+  });
+  if (removedEvents.length > 0) {
+    const orphaned = await db.guestStay.findMany({
+      where: {
+        propertyId,
+        sourceChannel: "airbnb",
+        externalCalendarEventId: { in: removedEvents.map((e) => e.id) },
+        reservationStatus: { not: "cancelled" },
+      },
+      select: { externalCalendarEventId: true },
+    });
+    const now = new Date();
+    for (const row of orphaned) {
+      if (row.externalCalendarEventId === null) continue;
+      await db.guestStay.update({
+        where: { externalCalendarEventId: row.externalCalendarEventId },
+        data: { reservationStatus: "cancelled", lastSyncedFromSourceAt: now },
+      });
     }
   }
 }
