@@ -2720,8 +2720,9 @@ SmartLock codes/PINs (§9.2).
 
 Date: 2026-12-26
 Status: Built on `chore/temp-dec-2026-guest-stay-backfill` (from `origin/dev` at `7b7ac61`).
-No migration, no schema change. **DELETE the route and its lib module once the Owner has
-run the backfill and confirmed it.**
+No migration, no schema change. **Removed** on `chore/remove-temp-dec-2026-guest-stay-backfill`
+(from `origin/dev` at `30c8d59`) after the Owner confirmed on 2026-12-26 that the December
+2026 backfill was applied in production — see Removal below.
 Area: Website (UGSR)
 
 ### Decision
@@ -2768,9 +2769,14 @@ projection (UGSR §12 item 7/Phase 1 gap-filling).
   `Cache-Control: private, no-store` on every response, including errors.
 
 ### Implications
-- Not yet run against any database. The Owner runs the dry run, reviews the plan, then
-  applies it once ready.
-- Delete `src/app/api/admin/dev/backfill-dec-2026-guest-stays/` and
-  `src/lib/dec-2026-guest-stay-backfill.ts` (plus their tests) in a follow-up PR after the
-  backfill is confirmed — same precedent as the `fix-b34-speed`/`fix-drive-times`/
-  `fix-listing-presentation` route removals.
+- The Owner ran the dry run, reviewed the plan, then applied it; the backfill is confirmed
+  applied in production as of 2026-12-26.
+
+### Removal
+- `src/app/api/admin/dev/backfill-dec-2026-guest-stays/` (and its now-empty parent
+  directory), `src/lib/dec-2026-guest-stay-backfill.ts`, and both of their test files
+  (`src/lib/__tests__/dec-2026-guest-stay-backfill.test.ts` and
+  `-route.test.ts`) were deleted on `chore/remove-temp-dec-2026-guest-stay-backfill` —
+  same precedent as the `fix-b34-speed`/`fix-drive-times`/`fix-listing-presentation` route
+  removals. The description above is kept as the historical record of what the route did.
+  `guest-stay-one-way-invariant.test.ts` is unmodified and still passes.
