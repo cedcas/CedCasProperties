@@ -2393,6 +2393,223 @@ the actual implementation rather than left as planning-only text.
 
 ### Supersedes
 None — net new.
+
+### Phase 2 (P03) addendum — Dec 26, 2026, branch `feat/ugsr-phase-2-ical`, not yet merged
+
+Implements Airbnb iCal integration against **sanitized real payloads** captured from all
+three of HIL's configured property feeds (Cozy 1BR, Spacious 2BR, Mickey Sleeps 7), not
+just the spec's original synthetic assumption — see the spec doc's §4/§5.1 findings notes
+for the full detail. Two points worth recording here because they correct or extend what
+DEC-045 above assumed:
+
+- **`GuestStay.externalReservationCode` IS populated from iCal, contradicting the original
+  spec's §4 claim that no reservation code is ever available from iCal.** Real feeds carry
+  it in VEVENT `DESCRIPTION`'s "Reservation URL" line. `src/lib/ical.ts` now parses
+  `DESCRIPTION` (in-memory only — no new column was added or is needed; `ExternalCalendarEvent`
+  still has no DESCRIPTION field), and `src/lib/guest-stay.ts`'s
+  `extractAirbnbReservationCode()` extracts only the URL's trailing code, never the
+  adjacent "Phone Number (Last 4 Digits)" line on the same DESCRIPTION — that remains
+  unparsed, unstored, and unlogged everywhere in this registry, consistent with §9.2's
+  phone-derived-PIN sensitivity.
+- **No new tables, as the spec's Phase 2 row promised** — the sync hook
+  (`reconcileGuestStaysFromExternalEvents`, `src/lib/guest-stay-sync.ts`) is called from
+  `external-calendar-sync.ts` right after it persists its own `ExternalCalendarEvent`
+  upserts/removals, wrapped in try/catch so a reconciliation error can never affect the
+  external calendar sync result, derived sibling blocks, or availability — the one-way
+  invariant test (`src/lib/__tests__/guest-stay-one-way-invariant.test.ts`) now carves out
+  this file's import/call the same way it already did for `booking-amendment.ts`.
+- The three captured real feeds contained no owner/maintenance-block event and no
+  cancelled event, so that classification path (and the duplicate-prevention heuristic for
+  a same-reservation-code recreate) is implemented per the spec's original recommendation
+  but is **still unverified against a real sample of either shape** — flagged for whoever
+  next captures one.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is still required before this phase reaches production.
+
+### Phase 3 (P04) addendum — Dec 26, 2026, branch `feat/ugsr-phase-3-admin`, not yet merged
+
+Implements the admin side: the `guestStays` permission module, the `/admin/guest-stays`
+list/detail/create UI, and every write action the spec's §6.3 table calls for (guest-detail
+correction, welcome message, actual check-in/out, needs_review resolution, manual duplicate
+merge, and reference-only access-credential assignment/revocation). Decisions and
+implementation choices worth recording:
+
+- **One additive migration**: `prisma/migrations/20261226130000_add_admin_permission_guest_stays/`
+  adds `AdminPermission.guestStays Boolean @default(false)` only — same pattern as the 7
+  existing boolean columns (e.g. `promoCodes`). **Not applied to any database by this PR**
+  (DEC-026). No other schema change was needed; `AdminLog.module` already accepts any
+  string, so `"guestStays"` needed no migration.
+- **A resolved/merged status must survive a later iCal sync (fixing a real gap found while
+  implementing this phase):** the Phase 2 sync planner (`planGuestStayFromExternalEvent`,
+  `src/lib/guest-stay.ts`) only protected a *duplicate-ambiguity* `needs_review` flag from
+  being silently recomputed — an admin's `confirmed`/`cancelled` resolution for the
+  *owner-block* or *unclassified-summary* `needs_review` causes had no such protection and
+  would have been flipped back by the very next sync. Fixed by generalizing the same
+  one-way-door mechanism: `ProvenanceField` gained a `"reservationStatus"` entry, and
+  `planResolveNeedsReview`/`planMergeGuestStay` (`src/lib/guest-stay-admin.ts`) write
+  `fieldProvenance.reservationStatus = { verified: true, ... }` whenever an admin resolves
+  or merges a stay. `planGuestStayFromExternalEvent` now checks that lock before computing
+  `reservationStatus`/`needsReviewReason` for an existing row, for both the owner-block
+  branch and the main branch — dates and the reservation code still merge-update normally.
+  A genuinely new source fact (the underlying calendar event being removed) still wins,
+  since that path is the separate `planGuestStayCancellationFromRemovedExternalEvent`
+  function, untouched by this lock. Verified by
+  `src/lib/__tests__/guest-stay-resolution-sticky.test.ts`; all 107 pre-existing Phase 1/2
+  tests still pass unmodified (the lock only activates when the new provenance entry is
+  actually present, which no prior code path ever sets).
+- **Resolving `needs_review` is restricted to non-`hil` stays.** A HIL direct booking's
+  `reservationStatus` is always derived fresh from `Booking.status` by
+  `syncGuestStayFromBooking` with no lock of its own — resolving it here would just be
+  silently undone the next time anything touches that booking. An admin corrects a HIL
+  stay's status from the Bookings/amend screen instead.
+- **Credential grace period: 2 hours** after the house's noon checkout instant
+  (`CREDENTIAL_GRACE_PERIOD_HOURS`, `src/lib/guest-stay-admin.ts`) — the spec called for "a
+  short grace period" without naming one; this covers a late checkout/cleaning handoff
+  without leaving a code valid for the rest of the day. A named constant, not inlined, so a
+  future adjustment is a one-line change.
+- **`credentialRef` validation rule:** reject if the entire value is digits-only (the
+  classic PIN/phone shape), or if it contains the guest's own phone's last 4 digits as a
+  standalone digit run; otherwise accept (bounded length, safe charset). Deliberately **not**
+  a blanket "reject any run of 4+ digits" — that would also reject ordinary vendor
+  reservation/credential ids that legitimately contain long digit runs (dates, sequence
+  numbers), which §3.2's own examples expect to work. The operational convention
+  `"method:guest_phone_last4"` (recording the *method*, never the digits) passes this rule.
+- **Manual stay default status: `confirmed`.** An admin explicitly creating a walk-in/phone/
+  manual-Airbnb-entry record is asserting it's real — but an overlap with an existing,
+  non-cancelled, non-merged-away stay on the same property always forces `needs_review`
+  regardless of what was requested, never an automatic merge (§12 item 12, unchanged).
+- **Merge never copies contact fields from the duplicate onto the survivor.** The spec
+  allows it "if safe"; cross-record provenance (whose `verifiedBy`/`verifiedAt` would a
+  copied field even carry?) isn't safe to improvise, so this PR leaves it to a manual edit
+  on the survivor instead.
+- A cancelled resolution or a merge both revoke the stay's active access credential in the
+  same database transaction as the status write (spec §9's "cancelled → revoke" rule).
+  Credential expiry (checkout + grace elapsed, or `actualCheckOutAt` recorded) is computed
+  on read, never by a cron, per the spec's explicit "do not add a cron."
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is still required before Phase 2 or this phase reaches production.
+- **Review follow-up fixes (Dec 26, 2026, applied directly with Owner authorization after
+  Claude Code hit its spend limit):**
+  - *Revival after removal:* the `reservationStatus` lock now records `resolvedStatus`
+    (`confirmed`/`cancelled`). A locked row that is `cancelled` is kept cancelled on revival
+    only if an admin explicitly cancelled it (resolve → cancelled, or a merge). A row
+    cancelled by the system because its event was removed — even if an admin had earlier
+    resolved it to `confirmed` — is restored on revival exactly as Phase 2 does.
+  - *Detail occupancy* uses Manila "today" (`todayInManila()`), like the list.
+  - *Merged-away stays* are read-only server-side: `updateDetails`, `welcomeMessage`,
+    `actualTimes` and `resolve` return 400.
+  - *Validation:* non-string text fields, non-string manual-stay dates, and non-string/non-null
+    `welcomeMessage`/actual-time values return 400; `unverifyFields` is limited to the
+    editable contact/code fields (never the `reservationStatus` lock or dates); a merge
+    requires both stays on the same listing; `provider` is validated like a reference.
+  - *`credentialRef`/`provider` rule tightened:* any standalone run of exactly 4 digits is
+    rejected (e.g. `pin:1234`), even with no phone on file; 5+ digit runs inside vendor ids
+    and `method:guest_phone_last4` remain allowed. The detail method label never displays
+    digits (`method:guest_phone_last4` → "guest phone last four").
+  - *Cancelled or merged-away stays* show their credential as `revoked` (computed on read).
+  - *Actual check-in/out times* are displayed and parsed as Asia/Manila wall-clock time
+    (zoned ISO strings are still accepted as absolute instants).
+  - Tests: `src/lib/__tests__/guest-stays-review-fixes.test.ts`.
+
+---
+
+## DEC-046 — Unified Guest Stay Registry (UGSR) Phase 4 (P05): Secure Guest Stay v1 API — first versioned external API, token format, zero-cache revocation, property/house scoping, minimal payload, rate limiting
+
+Date: 2026-12-26
+Status: Active. Built on `feat/ugsr-phase-4-api`. PR not yet opened. New migration
+(additive) — see Implications. Not applied to any database. **MVP complete** (Phases
+0.5–4 of the UGSR spec).
+Area: Website (external API / security)
+
+### Decision
+
+Per the Owner-approved planning specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §7, all 14 §12 decisions accepted
+2026-12-26), this PR implements Phase 4/P05: the `ApiClient`/`ApiClientProperty`/
+`ApiAccessLog` schema, the external `GET /api/v1/guest-stays/by-property/{slug}` and
+`GET /api/v1/guest-stays/by-house/{houseCode}` endpoints, the admin API-client
+management UI/routes, and the API documentation
+(`docs/claude/HIL_API_Guest_Stays_v1.md`). This is the **first versioned, externally
+authenticated API surface in this repo**.
+
+- **One additive migration**:
+  `prisma/migrations/20261226140000_add_guest_stay_api_clients/` adds three brand-new
+  tables (`ApiClient`, `ApiClientProperty`, `ApiAccessLog`) — zero `DROP`/`RENAME`/
+  narrowing, no existing table touched. **Not applied to any database by this PR**
+  (DEC-026).
+- **Token format**: `<prefix><clientKey>.<secret>`, prefix `hil_live_` in production,
+  `hil_test_` everywhere else. When `VERCEL_ENV` is set, it alone decides (`VERCEL_ENV ===
+  "production"`); `NODE_ENV === "production"` is only the fallback when `VERCEL_ENV` is
+  unset — Next.js sets `NODE_ENV=production` for every Vercel build including Preview, so
+  checking `NODE_ENV` whenever `VERCEL_ENV` is already available would wrongly mint/accept
+  `hil_live_` on `dev.haveninlipa.com` (a Preview deploy). A token minted in one environment
+  is never valid in the other. `clientKey` is a random, non-secret, indexed lookup id (one Prisma
+  `findUnique`, O(1)); only `sha256(secret + perClientSalt)` is ever persisted
+  (`src/lib/guest-stay-api.ts`), matching the `hashIp()` "hash what doesn't need
+  brute-force resistance" posture already used for Haven's rate limiter, not bcrypt (the
+  secret is high-entropy and machine-generated, unlike a human-chosen `AdminUser`
+  password).
+- **Zero-cache revocation**: `ApiClient.revokedAt` is checked from the DB on every single
+  call (`authorizeApiClient`) — there is no cache of "is this client valid" anywhere, so a
+  revoked client's token is rejected on its very next call, with no propagation delay.
+- **Uniform 401, deliberately stricter than the spec's own §7.9 illustrative example.**
+  The spec's synthetic example differentiates a revoked client's message ("This client's
+  credentials have been revoked.") from other auth failures. This PR's task authorization
+  explicitly hardened that into a single uniform body —
+  `{ "error": "Unauthorized.", "code": "UNAUTHORIZED" }` — for every failure mode: missing
+  header, malformed token, wrong-environment prefix, unknown `clientKey`, wrong secret,
+  and revoked client all collapse to the exact same response, so a caller can never learn
+  *why* a token was rejected. Recorded here as a deliberate deviation from the spec text,
+  not an oversight.
+- **Property/house scoping is a hard authorization boundary**, not display scoping:
+  `ApiClientProperty` is an explicit join table (unlike `DiscountCode`/`QuickReply`'s
+  loose `propertyIds` JSON-array convention), checked server-side on every call. An
+  unknown property slug and a real-but-out-of-scope property both return the identical
+  `403 FORBIDDEN_PROPERTY`; same for an unknown house code vs. a real house the client has
+  zero scoped members of — never distinguished, so a client can never enumerate valid
+  slugs/codes it has no access to.
+- **Minimal payload, SmartLock exclusion enforced in code, not just by convention**: the
+  default `by-property`/`by-house` response is `{ propertyId, occupancyStatus, guest?:
+  { firstName }, checkOutDate?, asOf }` — no last name, phone (including last-4 digits),
+  email, financial data, admin notes, `credentialRef`, `lockAssignmentStatus`,
+  `welcomeMessage`, `externalReservationCode`, `fieldProvenance`, or `bookingId`, ever.
+  `resolvePropertyOccupancy()`'s Prisma `select` only pulls the fields the payload
+  builders can use, and the builders themselves destructure named fields rather than
+  spreading a row — a response-shape contract test
+  (`src/lib/__tests__/guest-stay-api-routes.test.ts`) feeds a stay carrying every excluded
+  field plus an attached credential and asserts none of it appears anywhere in the
+  serialized JSON, as defense-in-depth against a future `select` regression.
+- **`needs_review`/`cancelled`/merged-away stays are never surfaced as authorized
+  occupancy** — `resolvePropertyOccupancy()`'s query filters to `reservationStatus:
+  "confirmed", mergedIntoStayId: null`, and a second unit test feeds a non-confirmed /
+  merged-away row directly into the function (simulating a future query regression) to
+  prove it still reports `vacant`.
+- **`maintenance` vs. `vacant`** reuses the existing `AvailabilityBlock.reason` family —
+  only `maintenance`, `repair`, `deep_cleaning`, `pest_control` map to the API's
+  `maintenance` status; every other reason (`owner_use`, `temporary_hold`,
+  `personal_reservation`, `other`, `inventory_group`) reports `vacant` to this API, since
+  none of them mean "an authorized guest is present" and the API's occupancy enum has no
+  slot for "owner is here." An active authorized stay always takes precedence over a
+  maintenance block (checked first, short-circuits before the block query result is used).
+- **Rate limiting and audit share one table** (`ApiAccessLog`), the same dual-purpose
+  precedent as `HavenChatUsage`: 60 requests/minute per authenticated client, 30
+  requests/minute per hashed IP for calls that never resolved to a valid client (the
+  brute-force guard). Every call — success or denied — writes exactly one row; `ipHash` is
+  a salted SHA-256 of the caller's IP (reusing `hashIp()`/`getClientIp()` from
+  `src/lib/haven/rate-limit.ts` directly rather than a second salt/implementation); the
+  raw IP is never stored.
+- Every response, success or error, carries `Cache-Control: private, no-store` —
+  occupancy state is access-sensitive, unlike `properties.json`'s public CDN cache.
+- **Admin side** (`/admin/guest-stays/api-clients`, `checkPermission("guestStays")`):
+  create (name + properties → token shown once, never persisted/logged in plaintext,
+  one `AdminLog` row), revoke (sets `revokedAt`, one `AdminLog` row, 409 if already
+  revoked), and a read-only recent-access-log tail. **No edit-scope route** — narrowing or
+  widening a client's property scope is revoke-and-recreate at MVP (§7.8), matching the
+  spec exactly.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is still required before Phases 2–4 of UGSR reach production, same as every prior
+  phase's addendum has flagged.
+
 ---
 
 ## Migrated SEO Decisions
@@ -2445,3 +2662,54 @@ is a summary only.
 `docs/HIL_SEO_SPECIFICATION.md` for the reconciled current state — several items above
 (the `hil-seo`/Yoast cutover sequence, article #6's redirect, `stay_match_click`) remain
 open and are **not** closed by this migration.
+
+---
+
+**Placement note:** DEC-046 is reserved by PR #153 (`feat/ugsr-phase-4-api`, UGSR Phase 4),
+which inserts it immediately before the `## Migrated SEO Decisions` heading above. PR #153
+has since merged into `dev`, so DEC-046 is now on `dev`. To avoid a merge conflict at that
+insertion point, DEC-047 below is appended at the very end of the file instead of in
+`DEC-###` numeric sequence; it may be moved into sequence later.
+
+## DEC-047 — `/privacy` discloses reservation data synchronized from third-party booking platforms such as Airbnb (UGSR §12 item 4, RA 10173 transparency)
+
+Date: 2026-12-26
+Status: Implemented on `content/privacy-airbnb-sync-disclosure`, targeting `dev`. No
+migration, no schema change. **Must be on production before UGSR Phases 2–4 are released
+to production** — those phases ingest and manage Airbnb-sourced guest data that this
+disclosure covers (UGSR §9/§9.1/§12 item 4).
+Area: Website (privacy/compliance)
+
+### Decision
+Per the Owner-approved UGSR planning specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §9, §9.1, §12 item 4) and Cedric's
+approval on 2026-12-26 ("Proceed with the privacy"), `src/app/privacy/page.tsx` is updated:
+
+- **§2 "Information We Collect"** gains a paragraph disclosing that when a guest books
+  through a third-party booking platform such as Airbnb, HIL receives and synchronizes
+  reservation details from that platform (stay dates, a booking reference, and any guest
+  contact or arrival details provided for the stay) into its own internal stay-management
+  systems, for operational purposes — preparing the property, coordinating check-in and
+  access, and sending guest welcome and support messages — naming the Philippine Data
+  Privacy Act of 2012 (RA 10173), consistent with how §3 already references it.
+- **§6 "Data Retention"** gains a sentence stating that reservation details received from
+  such platforms are kept under the same retention approach described there, and that a
+  guest may contact HIL to ask about, correct, or request deletion of that information,
+  subject to legal retention requirements.
+- The "Last updated" date moves to December 26, 2026.
+
+The wording deliberately matches what UGSR actually does today, not a future state: iCal
+sync provides stay dates and a reservation reference only; guest contact/arrival details for
+an Airbnb stay are only ever manually enriched by HIL staff today, never automatically
+ingested — hence "any ... provided for the stay," not a blanket claim. It does not claim
+automated Airbnb email ingestion or automated welcome-message sending (neither is built),
+and it discloses nothing about internal architecture, table/model names, API details, or
+SmartLock codes/PINs (§9.2).
+
+### Implications
+- Closes UGSR §12 item 4, the last Owner decision item blocking Phases 2 (P03), 3 (P04),
+  and 4 (P05) from reaching production. All three are merged into `dev` but not yet
+  released to production — see [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md).
+- No code path changed — copy and documentation only.
+- Test: a render test asserts the privacy page includes the Airbnb/third-party disclosure
+  and the updated "Last updated" date.

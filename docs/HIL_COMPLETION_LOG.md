@@ -4,6 +4,298 @@
 
 ---
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 4/P05 — Secure Guest Stay v1 API (feat/ugsr-phase-4-api)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-4-api` (from `origin/dev` at `80bfb57`, after
+Phase 3/P04 merged via PR #152). **One additive migration — not applied to any
+database. MVP complete** (Phases 0.5–4 of the UGSR spec). See [DEC-046](HIL_DECISIONS.md).
+
+### Outcome
+Implements Phase 4 (P05) of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §7) — the Secure Guest Stay v1 API,
+its credential model, and the admin UI that issues/revokes credentials for it.
+
+- **Migration** `prisma/migrations/20261226140000_add_guest_stay_api_clients/`: three new,
+  additive tables — `ApiClient` (revocable external-client credential), `ApiClientProperty`
+  (explicit property-scoping join table), `ApiAccessLog` (doubles as rate-limit counter and
+  audit trail, same dual-purpose precedent as `HavenChatUsage`). Zero changes to any
+  existing table.
+- **`src/lib/guest-stay-api.ts`** (new): token mint (`generateApiClientCredential`) and
+  parse (`parseBearerToken`/`parseApiToken`) for the `<hil_live_|hil_test_><clientKey>.
+  <secret>` format; `hashApiSecret`/`timingSafeEqualHex` (sha256 + constant-time compare,
+  not bcrypt — the secret is machine-generated and high-entropy); `authorizeApiClient`
+  (one indexed `clientKey` lookup, `revokedAt` re-checked on every call, no caching
+  anywhere); `checkApiRateLimit` (60/min per authenticated client, 30/min per hashed IP
+  for calls that never resolved to a client); `writeApiAccessLog`/`getApiRequestIpHash`
+  (reuses `hashIp()`/`getClientIp()` from `src/lib/haven/rate-limit.ts` directly — one
+  salted-SHA-256 posture, not a second implementation); `resolvePropertyOccupancy` (reuses
+  `computeOccupancyStatus` from `src/lib/guest-stay.ts` unchanged, plus the
+  `AvailabilityBlock.reason`-based maintenance/vacant mapping); `buildByPropertyPayload`/
+  `buildByHouseListing`/`buildByHousePayload` (minimal-payload builders); `apiJson` (sets
+  `Cache-Control: private, no-store` on every response).
+- **External API routes**: `GET /api/v1/guest-stays/by-property/[propertySlug]` and
+  `GET /api/v1/guest-stays/by-house/[houseCode]` — both outside `src/middleware.ts`'s
+  `/admin/:path*` matcher, so no admin-login redirect interferes. Every auth failure
+  (missing header, malformed token, wrong-environment prefix, unknown `clientKey`, wrong
+  secret, revoked client) returns the identical `401 { error: "Unauthorized.", code:
+  "UNAUTHORIZED" }` — a deliberate hardening of the spec's own §7.9 illustrative example,
+  which had differentiated the revoked-client message (see DEC-046). An unknown property
+  slug/house code and a real-but-out-of-scope one return the identical `403
+  FORBIDDEN_PROPERTY`. `by-house` returns only the member listings the client is scoped
+  to, never the others.
+- **Admin API-client management**: `GET/POST /api/admin/guest-stays/api-clients` (list;
+  create — returns the bearer token once, never persisted/logged in plaintext, one
+  `AdminLog` row), `POST /api/admin/guest-stays/api-clients/[id]/revoke` (sets
+  `revokedAt`, 409 if already revoked, one `AdminLog` row), `GET
+  /api/admin/guest-stays/api-clients/[id]/logs` (read-only tail, resolves `propertyId` →
+  slug via a small batch lookup since `ApiAccessLog.propertyId` has no FK). No edit-scope
+  route, by design (§7.8) — narrowing/widening scope is revoke-and-recreate. `/admin/
+  guest-stays/api-clients` page + `ApiClientsManager.tsx` (create form, one-time token
+  display with copy button, client list with revoke confirmation, a logs drawer); an "API
+  Clients" link added from `/admin/guest-stays`.
+- **Documentation**: `docs/claude/HIL_API_Guest_Stays_v1.md` — both endpoints, auth
+  header/token format, scoping rules, minimal payloads, error codes, rate limits,
+  `Cache-Control`, and the SmartLock/PII exclusion list, synthetic examples only.
+- Test coverage: `guest-stay-api.test.ts` (33 — token parse/generate/hash/compare,
+  `authorizeApiClient`, `checkApiRateLimit`, `writeApiAccessLog`, `resolvePropertyOccupancy`
+  including a defense-in-depth needs_review/merged-away case, payload builders,
+  `formatManilaIso`), `guest-stay-api-routes.test.ts` (11 — uniform 401 across every
+  failure mode, identical 403 for unknown vs. unscoped property/house, B34-only client
+  denied `by-house/B38` and scoped correctly on `by-house/B34`, 429 + `rate_limited` log,
+  `ipHash`-only audit rows, `Cache-Control` header, the response-shape PII-exclusion
+  contract test), `guest-stay-api-admin-clients.test.ts` (14 — permission gating,
+  secret-shown-once-never-persisted, revoke idempotency/409, `AdminLog` wiring, read-only
+  log tail with no raw IP). All pre-existing tests (including the one-way invariant test)
+  pass unmodified.
+
+### Deferred / not done
+- Phase 5/P06 (Airbnb email enrichment) is out of scope for this PR, per the task.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is required before any UGSR phase reaches production.
+- `npm run test:migrations` and `npm run build` were not run (DB-touching / explicitly
+  disallowed for this task) — `npx prisma validate` and `npx prisma generate` passed
+  offline instead.
+
+---
+
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 3/P04 (feat/ugsr-phase-3-admin)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-3-admin` (from `origin/dev` at `578cb64`,
+after Phase 0.5+1/P02 and Phase 2/P03 merged). **One additive migration — not applied to
+any database.** Review follow-up fixes applied (see below). See [DEC-045](HIL_DECISIONS.md) addendum.
+
+### Outcome
+Implements Phase 3 of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`) — the admin interface: permissions,
+the guest-stay list/detail/create screens, and every admin write action §6.3 calls for.
+
+- **Migration** `prisma/migrations/20261226130000_add_admin_permission_guest_stays/`:
+  `AdminPermission.guestStays Boolean @default(false)` — the only schema change, additive
+  only. `AdminLog.module` needed no migration (already a free string); `"guestStays"` added
+  to its documented-known-values union in `src/lib/log.ts`.
+- **Permissions**: `PermissionModule` (`src/lib/admin-permissions.ts`) gains `"guestStays"`.
+  Every new route calls `checkPermission("guestStays")`/`permissionDenied()` first, exactly
+  like every existing admin route. `/admin/users`'s `UsersClient.tsx` gained a "Guest
+  Stays" toggle; both users API routes persist it the same way as `promoCodes`.
+- **`src/lib/guest-stay-admin.ts`** (new, pure — no Prisma, same testing posture as
+  `guest-stay.ts`): the 7 list-view membership tests (`matchesGuestStayView`) plus
+  `filterGuestStays()` for the house/channel/status/date-range secondary filters; the
+  admin-guest-detail merge function (`planAdminGuestDetailsUpdate` — never accepts a
+  client-supplied `fieldProvenance`, same DEC-015 precedent as `Property.pricingNotes`);
+  `planResolveNeedsReview`/`validateMerge`/`planMergeGuestStay` for reconciliation; manual
+  stay creation (`planManualGuestStayCreate` — both source FKs null, an overlap always
+  forces `needs_review`, never auto-merged); and the access-credential functions
+  (`validateCredentialRef`, `canAssignCredential`, `effectiveCredentialStatus`,
+  `credentialValidityEnd`).
+- **Fixed a real Phase 2 gap found while implementing this phase:** the existing sync
+  planner only protected a *duplicate-ambiguity* `needs_review` flag from being recomputed
+  by the next iCal sync — an admin's resolution for the *owner-block* or
+  *unclassified-summary* causes had no such protection and would have been silently
+  flipped back. Generalized the mechanism: `ProvenanceField` gained `"reservationStatus"`,
+  and `planGuestStayFromExternalEvent()` (`src/lib/guest-stay.ts`) now checks
+  `fieldProvenance.reservationStatus.verified` before recomputing status/reason for an
+  existing row — dates and the reservation code still merge-update normally, and "event
+  removed → cancelled" (a separate function) is untouched. All 107 pre-existing Phase 1/2
+  tests pass unmodified; new coverage in
+  `src/lib/__tests__/guest-stay-resolution-sticky.test.ts`.
+- **API routes**: `GET/POST /api/admin/guest-stays` (list with 7-view/house/channel/status/
+  date filters + per-view counts; create a manual stay); `GET/PATCH /api/admin/guest-stays/[id]`
+  (detail; `updateDetails`/`welcomeMessage`/`actualTimes`/`resolve`/`merge` actions, each
+  exactly one `AdminLog` row, `module: "guestStays"`, never PII in metadata);
+  `POST/DELETE /api/admin/guest-stays/[id]/credential` (assign/revoke — writes only
+  `GuestStayAccessCredential` + `lockAssignmentStatus`, never mixed into the guest-details
+  route; `credentialRef` never echoed, logged, or returned in the list response).
+- **Admin UI**: `/admin/guest-stays` (server-rendered tabs/filters + table, house/channel/
+  status/date filters as a GET form), `/admin/guest-stays/[id]` (`GuestStayAdminEditor.tsx`
+  — per-field provenance badges, resolve/merge actions, welcome message, actual
+  check-in/out, credential assign/revoke), `/admin/guest-stays/new` (manual-stay form,
+  explicit "does not block the calendar" notice). All three pages check
+  `checkPermission("guestStays")` server-side (not just the `/admin` login middleware) and
+  show an access-denied message with no stay data loaded for a manager without the
+  permission. New "Guest Stays" sidebar entry.
+- **Access-credential design choices**: 2-hour grace period past the house's noon checkout
+  instant (`CREDENTIAL_GRACE_PERIOD_HOURS`); `credentialRef` rejected only if all-digits or
+  containing the guest's own phone's last-4 digits (not a blanket "4+ digit run" rule, which
+  would also reject legitimate vendor ids); a cancel or merge revokes the active credential
+  in the same transaction; expiry is computed on read, never by a cron.
+- **One-way invariant preserved**: `guest-stay-admin.ts` and the new admin routes are never
+  imported by `availability.ts`, `booking-amendment.ts`, or `external-calendar-sync.ts` —
+  a new explicit assertion added to
+  `src/lib/__tests__/guest-stay-one-way-invariant.test.ts`.
+- Test coverage: `guest-stay-admin.test.ts` (55), `guest-stay-resolution-sticky.test.ts`
+  (6), `guest-stays-list-create-route.test.ts` (12), `guest-stays-detail-route.test.ts`
+  (20), `guest-stays-credential-route.test.ts` (13), `guest-stays-users-permission.test.ts`
+  (4) — auth (401/403/200 for admin/manager-with/manager-without), the 7 views against a
+  seeded mixed-status dataset, merged-away exclusion, manual-stay creation and overlap
+  flagging, provenance-merge and client-supplied-provenance rejection, resolve/merge
+  validation and audit logging, credential validation/eligibility/expiry/no-PII-in-logs.
+
+### Deferred / not done
+- Phase 4/P05 (the external, hardware-independent API) is out of scope for this PR.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data) remains **not done**
+  and is required before any UGSR phase reaches production.
+- `npm run test:migrations` could not be run in this sandbox (needs a loopback MariaDB
+  server; none is available here) — `npx prisma validate` and `npx prisma generate` passed
+  offline instead.
+- **Review follow-up fixes (Dec 26, 2026, applied directly with Owner authorization after
+  Claude Code hit its spend limit):**
+  - *Revival after removal:* the `reservationStatus` lock now records `resolvedStatus`
+    (`confirmed`/`cancelled`). A locked row that is `cancelled` is kept cancelled on revival
+    only if an admin explicitly cancelled it (resolve → cancelled, or a merge). A row
+    cancelled by the system because its event was removed — even if an admin had earlier
+    resolved it to `confirmed` — is restored on revival exactly as Phase 2 does.
+  - *Detail occupancy* uses Manila "today" (`todayInManila()`), like the list.
+  - *Merged-away stays* are read-only server-side: `updateDetails`, `welcomeMessage`,
+    `actualTimes` and `resolve` return 400.
+  - *Validation:* non-string text fields, non-string manual-stay dates, and non-string/non-null
+    `welcomeMessage`/actual-time values return 400; `unverifyFields` is limited to the
+    editable contact/code fields (never the `reservationStatus` lock or dates); a merge
+    requires both stays on the same listing; `provider` is validated like a reference.
+  - *`credentialRef`/`provider` rule tightened:* any standalone run of exactly 4 digits is
+    rejected (e.g. `pin:1234`), even with no phone on file; 5+ digit runs inside vendor ids
+    and `method:guest_phone_last4` remain allowed. The detail method label never displays
+    digits (`method:guest_phone_last4` → "guest phone last four").
+  - *Cancelled or merged-away stays* show their credential as `revoked` (computed on read).
+  - *Actual check-in/out times* are displayed and parsed as Asia/Manila wall-clock time
+    (zoned ISO strings are still accepted as absolute instants).
+  - Tests: `src/lib/__tests__/guest-stays-review-fixes.test.ts`.
+
+---
+
+## 2026-12-26 — `/privacy` Airbnb-sync disclosure (content/privacy-airbnb-sync-disclosure)
+
+Area: Website (privacy/compliance)
+
+Status: Built and tested on `content/privacy-airbnb-sync-disclosure` (from `origin/dev` at
+`80bfb57`), committed on `content/privacy-airbnb-sync-disclosure`, targeting `dev`. Copy/docs
+only — no migration, no schema change. See [DEC-047](HIL_DECISIONS.md).
+
+### Outcome
+Closes UGSR §12 item 4 (`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §9/§9.1), the
+Owner-approved requirement that `/privacy` disclose Airbnb-sourced guest data ingestion
+before any later UGSR phase reaches production.
+
+- `src/app/privacy/page.tsx` §2 "Information We Collect" gains a paragraph disclosing that
+  booking through a third-party platform such as Airbnb means HIL receives and synchronizes
+  reservation details (stay dates, a booking reference, and any guest contact or arrival
+  details provided for the stay) into its own internal stay-management systems, for
+  operational purposes — naming the Philippine Data Privacy Act of 2012 (RA 10173), matching
+  how §3 already references it.
+- §6 "Data Retention" gains a sentence covering the same third-party reservation data under
+  the section's existing retention approach, with the existing contact email for
+  questions/corrections/deletion requests.
+- "Last updated" moves to December 26, 2026.
+- Wording is scoped to what UGSR actually does today (iCal gives dates + reservation
+  reference; contact/arrival details are manual-enrichment-only) — no claim of automated
+  Airbnb email ingestion or automated welcome-message sending, and no internal architecture,
+  table/model names, or SmartLock/PIN detail (§9.2) exposed.
+- Test: a render test (`renderToStaticMarkup`, following `footer-credit.test.ts`'s
+  convention) asserts the page includes the disclosure and the updated date.
+
+### Follow-up / Known gaps
+- Not yet pushed; no PR opened into `dev`.
+- Must be live on production before UGSR Phases 2–4 (Airbnb iCal sync onward) are released
+  to production — those phases are merged into `dev` but not yet on production.
+
+---
+
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 2/P03 (feat/ugsr-phase-2-ical)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-2-ical` (from `origin/dev` at `9e0f8f5`,
+equal to `main` at `3327b4b`, after Phase 0.5+1/P02 merged). **No schema change, no
+migration — uses Phase 1's tables. Not yet committed/pushed, no PR.** See
+[DEC-045](HIL_DECISIONS.md) addendum.
+
+### Outcome
+Implements Phase 2 of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`) — Airbnb iCal-based classification
+and sync — against **sanitized real payloads** captured from all three of HIL's configured
+Airbnb export feeds (Cozy 1BR, Spacious 2BR, Mickey Sleeps 7), not just the spec's original
+synthetic fixture assumption.
+
+- `src/lib/ical.ts`: `ParsedIcsEvent` gains an optional `description` field; `parseIcsEvents`
+  now parses `DESCRIPTION` (unfolded, unescaped). In-memory only — no new column on
+  `ExternalCalendarEvent`, never persisted or logged.
+- `src/lib/guest-stay.ts` (pure, additive): `classifyExternalCalendarSummary()` — real
+  SUMMARY is exactly `"Reserved"` (no name suffix); the older synthetic `"Reserved - <name>"`
+  form is still accepted without ever extracting the name; known owner/maintenance-block
+  conventions (`"Airbnb (Not available)"`, `"Not available"`, `"Blocked"`) are classified
+  separately; anything else (including empty/null) is `unclassified`, never silently
+  dropped and never silently treated as a guest. `extractAirbnbReservationCode()` pulls
+  only the HM confirmation code from the DESCRIPTION's reservation URL — **never** the
+  adjacent "Phone Number (Last 4 Digits)" line, which is guest PII (often the SmartLock
+  code, §9.2) and is never parsed, stored, or logged anywhere. `ProvenanceField` gains
+  `externalReservationCode`; `computeDataCompleteness()` gains an optional
+  `hasReservationCode` signal so an Airbnb stay with a captured code but no contact info is
+  `partial`, not `minimal`. `planGuestStayFromExternalEvent()` and
+  `planGuestStayCancellationFromRemovedExternalEvent()` are the pure write-plan functions —
+  idempotent (a no-op when nothing changed, so `updatedAt` isn't churned), never overwrite a
+  manually-verified field or a stored code with `null`, and flag `needs_review` (never
+  auto-merge) for an ambiguous overlapping candidate or a same-code-as-a-removed-event
+  candidate.
+- `src/lib/guest-stay-sync.ts`: new `reconcileGuestStaysFromExternalEvents()` — DB
+  orchestration keyed by the unique `externalCalendarEventId`, running the ambiguity
+  lookups only when about to create a brand-new confirmed guest reservation.
+- `src/lib/external-calendar-sync.ts`: calls the new hook right after persisting its own
+  `ExternalCalendarEvent` upserts/removals (`syncPropertyFeed`) and after retracting events
+  when no feed is configured (`retractEvents`) — both wrapped in try/catch so a
+  reconciliation error can never affect the external calendar sync result, derived sibling
+  blocks, or availability. Never called on a fetch/parse failure (those paths return
+  earlier, unchanged). `NormalizedFeedEvent` gains the same in-memory-only `description`
+  field.
+- `src/lib/__tests__/guest-stay-one-way-invariant.test.ts`: the static scan now carves out
+  `external-calendar-sync.ts`'s import/call of the write hook, the same style as the
+  existing `booking-amendment.ts` carve-out — `availability.ts` stays fully clean.
+- New fixtures: `src/lib/__tests__/fixtures/airbnb-real-shaped.ics` (real structure,
+  placeholder UID/code/digits) and `airbnb-synthetic-events.ics` (owner block, unknown
+  summary, `"Reserved - Name"`, missing DESCRIPTION, `STATUS:CANCELLED`).
+- New tests: `guest-stay-external-event.test.ts` (pure classification/extraction/plan
+  functions), `guest-stay-sync-external.test.ts` (DB orchestration via an in-memory fake,
+  idempotency, inventory-group isolation, duplicate-prevention flagging, never touching a
+  `hil`-sourced row); extended `ical.test.ts` and `external-sync.test.ts` for DESCRIPTION
+  parsing/passthrough.
+
+**Findings that corrected the original spec, recorded in the spec doc and
+[DEC-045](HIL_DECISIONS.md):** real feeds DO carry a reservation code (§4 originally
+assumed they never do); the three captured feeds contained no owner-block or
+cancelled-event sample, so that classification path is implemented per the spec's original
+recommendation but remains unverified against real data.
+
+### Follow-up / Known gaps
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data ingestion) is
+  **required before this phase reaches production** and is **not done** by this PR.
+- Phases 3–4 (admin UI, external API) remain out of scope.
+- No real owner-block or cancelled-event Airbnb sample was available this session — flagged
+  for whoever next captures one, to check against the shipped classifier.
+
+---
+
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 0.5 + Phase 1/P02 (feat/ugsr-phase-05-1)
 
 Area: Website

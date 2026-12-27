@@ -9,6 +9,7 @@ const MODULES = [
   { key: "promoCodes", label: "Promo Codes" },
   { key: "logs", label: "Logs" },
   { key: "userManagement", label: "User Management" },
+  { key: "guestStays", label: "Guest Stays" },
 ] as const;
 
 type ModuleKey = (typeof MODULES)[number]["key"];
@@ -21,6 +22,7 @@ interface Permissions {
   promoCodes: boolean;
   logs: boolean;
   userManagement: boolean;
+  guestStays: boolean;
 }
 
 interface AdminUser {
@@ -33,7 +35,7 @@ interface AdminUser {
 }
 
 function defaultPermissions(): Permissions {
-  return { properties: false, bookings: false, messages: false, testimonials: false, promoCodes: false, logs: false, userManagement: false };
+  return { properties: false, bookings: false, messages: false, testimonials: false, promoCodes: false, logs: false, userManagement: false, guestStays: false };
 }
 
 export default function UsersClient({
@@ -65,7 +67,7 @@ export default function UsersClient({
       password: "",
       role: u.role as "admin" | "manager",
       permissions: u.permissions
-        ? { properties: u.permissions.properties, bookings: u.permissions.bookings, messages: u.permissions.messages, testimonials: u.permissions.testimonials, promoCodes: u.permissions.promoCodes, logs: u.permissions.logs, userManagement: u.permissions.userManagement }
+        ? { properties: u.permissions.properties, bookings: u.permissions.bookings, messages: u.permissions.messages, testimonials: u.permissions.testimonials, promoCodes: u.permissions.promoCodes, logs: u.permissions.logs, userManagement: u.permissions.userManagement, guestStays: u.permissions.guestStays }
         : defaultPermissions(),
     });
     setError("");

@@ -288,3 +288,35 @@ describe("sync planning", () => {
     expect(plan.upserts).toEqual([]);
   });
 });
+
+describe("feed normalization — DESCRIPTION passthrough (UGSR Phase 2/P03)", () => {
+  it("carries DESCRIPTION through to the normalized event, in memory only", () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Airbnb Inc//Hosting Calendar 1.0//EN",
+      "BEGIN:VEVENT",
+      "UID:with-description",
+      "SUMMARY:Reserved",
+      "DTSTART;VALUE=DATE:20260901",
+      "DTEND;VALUE=DATE:20260905",
+      "DESCRIPTION:Reservation URL: https://www.airbnb.com/hosting/reservations/de",
+      " tails/HMPLACEHOLDER\\nPhone Number (Last 4 Digits): 9999",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      "",
+    ].join("\r\n");
+
+    const [event] = normalizeFeedEvents(parseIcsEvents(ics));
+    expect(event.description).toBe(
+      "Reservation URL: https://www.airbnb.com/hosting/reservations/details/HMPLACEHOLDER\nPhone Number (Last 4 Digits): 9999"
+    );
+  });
+
+  it("is null when the source event has no DESCRIPTION", () => {
+    const events = normalizeFeedEvents(
+      parseIcsEvents(feed([{ uid: "abc-123", start: "2026-09-01", end: "2026-09-05" }]))
+    );
+    expect(events[0].description).toBeNull();
+  });
+});

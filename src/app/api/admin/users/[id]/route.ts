@@ -55,6 +55,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           promoCodes: permissions.promoCodes ?? false,
           logs: permissions.logs ?? false,
           userManagement: permissions.userManagement ?? false,
+          guestStays: permissions.guestStays ?? false,
         },
       });
     } else {
@@ -68,6 +69,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           promoCodes: permissions.promoCodes ?? false,
           logs: permissions.logs ?? false,
           userManagement: permissions.userManagement ?? false,
+          guestStays: permissions.guestStays ?? false,
         },
       });
     }

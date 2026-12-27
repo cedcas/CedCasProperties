@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   buildVCalendar,
@@ -17,6 +19,10 @@ import {
   manualDerivedBlockUid,
   derivedBlockUid,
 } from "@/lib/calendar-uids";
+
+function fixture(name: string): string {
+  return readFileSync(join(__dirname, "fixtures", name), "utf8");
+}
 
 const d = (key: string) => toUtcMidnight(key);
 const STAMP = new Date("2026-08-01T09:30:00.000Z");
@@ -292,5 +298,45 @@ describe("iCal import parsing", () => {
     // as an empty calendar would remove every imported event.
     expect(looksLikeVCalendar("<!DOCTYPE html><html><body>Not found</body></html>")).toBe(false);
     expect(looksLikeVCalendar("")).toBe(false);
+  });
+
+  // UGSR Phase 2 (P03): real Airbnb feeds carry a folded DESCRIPTION with a reservation URL.
+  describe("DESCRIPTION (UGSR Phase 2/P03)", () => {
+    it("unfolds and unescapes a real-shaped DESCRIPTION", () => {
+      const [event] = parseIcsEvents(fixture("airbnb-real-shaped.ics"));
+      expect(event.summary).toBe("Reserved");
+      expect(event.description).toBe(
+        "Reservation URL: https://www.airbnb.com/hosting/reservations/details/HMPLACEHOLDER01\nPhone Number (Last 4 Digits): 0000"
+      );
+    });
+
+    it("is null when DESCRIPTION is absent", () => {
+      const ics = [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:no-description",
+        "SUMMARY:Reserved",
+        "DTSTART;VALUE=DATE:20260815",
+        "DTEND;VALUE=DATE:20260818",
+        "END:VEVENT",
+        "END:VCALENDAR",
+      ].join("\r\n");
+
+      const [event] = parseIcsEvents(ics);
+      expect(event.description).toBeNull();
+    });
+
+    it("parses every event in the synthetic fixture (owner block, unknown, named reservation, no-description, cancelled)", () => {
+      const events = parseIcsEvents(fixture("airbnb-synthetic-events.ics"));
+      // STATUS:CANCELLED is a tombstone — parseIcsEvents already drops it (existing behavior).
+      expect(events).toHaveLength(4);
+      expect(events.map((e) => e.summary)).toEqual([
+        "Airbnb (Not available)",
+        "Some Unrecognized Label",
+        "Reserved - Juan",
+        "Reserved",
+      ]);
+      expect(events[3].description).toBeNull();
+    });
   });
 });

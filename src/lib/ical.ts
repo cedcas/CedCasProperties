@@ -17,6 +17,15 @@ export interface ParsedIcsEvent {
   summary: string | null;
   start: Date; // UTC midnight, inclusive
   end: Date; // UTC midnight, exclusive
+  /**
+   * Unfolded, unescaped DESCRIPTION text, if present. Added for UGSR Phase 2 (P03) — real
+   * Airbnb feeds carry the reservation confirmation URL here (see
+   * docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md §4). Never persisted to
+   * ExternalCalendarEvent (no column for it); consumed in-memory only, by
+   * src/lib/guest-stay.ts's reservation-code extraction. May contain guest PII (the "Phone
+   * Number (Last 4 Digits)" line) — callers must never log or store this value verbatim.
+   */
+  description?: string | null;
 }
 
 /** A row destined for the exported feed. `uid` must be stable across requests. */
@@ -115,6 +124,7 @@ export function parseIcsEvents(icsText: string): ParsedIcsEvent[] {
   let inEvent = false;
   let uid: string | null = null;
   let summary: string | null = null;
+  let description: string | null = null;
   let start: Date | null = null;
   let end: Date | null = null;
   let durationDays: number | null = null;
@@ -125,7 +135,7 @@ export function parseIcsEvents(icsText: string): ParsedIcsEvent[] {
 
     if (trimmed === "BEGIN:VEVENT") {
       inEvent = true;
-      uid = summary = null;
+      uid = summary = description = null;
       start = end = null;
       durationDays = null;
       cancelled = false;
@@ -137,7 +147,7 @@ export function parseIcsEvents(icsText: string): ParsedIcsEvent[] {
         const resolvedEnd = end ?? (durationDays !== null ? addUtcDays(start, durationDays) : null);
         // Some feeds emit a zero-length all-day event for a single night.
         const finalEnd = resolvedEnd && resolvedEnd > start ? resolvedEnd : addUtcDays(start, 1);
-        events.push({ uid, summary, start, end: finalEnd });
+        events.push({ uid, summary, start, end: finalEnd, description });
       }
       inEvent = false;
       continue;
@@ -154,6 +164,9 @@ export function parseIcsEvents(icsText: string): ParsedIcsEvent[] {
         break;
       case "SUMMARY":
         summary = unescapeIcsText(prop.value).trim() || null;
+        break;
+      case "DESCRIPTION":
+        description = unescapeIcsText(prop.value).trim() || null;
         break;
       case "DTSTART":
         start = parseIcsDate(prop.value);

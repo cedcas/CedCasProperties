@@ -62,6 +62,9 @@ model Property {
   // Unified Guest Stay Registry (UGSR Phase 1/P02, Dec 2026). Relation field only — no new
   // columns on Property itself. See GuestStay below.
   guestStays             GuestStay[]
+  // Secure Guest Stay API (UGSR Phase 4/P05, Dec 2026). Relation field only — no new columns
+  // on Property itself. See ApiClient/ApiClientProperty below.
+  apiClients             ApiClientProperty[]
 }
 
 model Booking {
@@ -519,6 +522,59 @@ model GuestStayAccessCredential {
   updatedAt     DateTime  @updatedAt
 }
 
+// ─── Secure Guest Stay API (UGSR Phase 4/P05, Dec 2026) ────────────────────
+// First versioned external API surface in this repo (docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md
+// §7). An ApiClient is a revocable external-client credential, scoped to one or more
+// Property rows via the explicit ApiClientProperty join table (a security boundary, not the
+// loose propertyIds-JSON-array convention DiscountCode/QuickReply use). hashedSecret /
+// secretSalt follow the same "hash what doesn't need brute-force resistance" posture as
+// hashIp() in src/lib/haven/rate-limit.ts — the raw secret is shown once at creation
+// (src/lib/guest-stay-api.ts) and never stored or logged.
+model ApiClient {
+  id           Int       @id @default(autoincrement())
+  name         String // human label, e.g. "Lobby display — B34"
+  clientKey    String    @unique // public lookup id embedded in the bearer token (random, non-secret)
+  hashedSecret String // sha256(secret + secretSalt); raw secret never persisted
+  secretSalt   String // per-client random salt
+  revokedAt    DateTime?
+  createdById  Int? // AdminUser.id; plain Int, no relation — same pattern as AvailabilityBlock.createdById
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  properties ApiClientProperty[]
+  accessLogs ApiAccessLog[]
+}
+
+// Explicit join table for property scoping — an authorization boundary, checked on every
+// external API call, not display scoping.
+model ApiClientProperty {
+  id          Int       @id @default(autoincrement())
+  apiClient   ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+  apiClientId Int
+  property    Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  propertyId  Int
+
+  @@unique([apiClientId, propertyId])
+}
+
+// Doubles as rate-limiting counter and audit trail (same dual-purpose precedent as
+// HavenChatUsage — "a plain row count is therefore also the message count the rate limiter
+// checks"). One row per call, success or denied. ipHash only — the raw client IP is never
+// stored (same salted-SHA-256 posture as hashIp()). propertyId is a plain Int, no relation,
+// since a by-house call doesn't resolve to a single property.
+model ApiAccessLog {
+  id          Int       @id @default(autoincrement())
+  apiClient   ApiClient? @relation(fields: [apiClientId], references: [id], onDelete: SetNull)
+  apiClientId Int? // null = unauthenticated/unresolved attempt
+  propertyId  Int?
+  outcome     String // ok | unauthorized | forbidden_property | rate_limited | error
+  ipHash      String? // salted SHA-256 of the client IP; raw IP never stored
+  createdAt   DateTime @default(now())
+
+  @@index([apiClientId, createdAt])
+  @@index([createdAt])
+}
+
 model Testimonial {
   id         Int      @id @default(autoincrement())
   property   Property @relation(fields: [propertyId], references: [id])
@@ -572,6 +628,9 @@ model AdminPermission {
   promoCodes     Boolean   @default(false)
   logs           Boolean   @default(false)
   userManagement Boolean   @default(false)
+  // UGSR Phase 3 (P04), Dec 2026 — gates every /admin/guest-stays route and page, and
+  // lock-credential actions (same module, §12 item 6 of the UGSR spec).
+  guestStays     Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 }
