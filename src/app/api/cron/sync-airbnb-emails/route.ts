@@ -19,11 +19,10 @@ import { processAirbnbSyncMessage } from "@/lib/airbnb-email-sync";
  * Read-only, always: see src/lib/airbnb-email-imap.ts's header comment. Seen/unseen flags
  * are never altered; nothing is moved, deleted, or sent.
  *
- * NOT wired into vercel.json's `crons` or a GitHub Actions workflow by this PR — scheduling
- * is enabled later by the Owner. Recommended schedule once enabled: every 15 minutes
- * (the same cadence as sync-external-calendars/poll-email-replies), triggered the same way
- * (cron-job.org primary, optionally a GitHub Actions backstop calling this URL with an
- * `Authorization: Bearer` header carrying CRON_SECRET).
+ * Scheduled by Vercel Cron every 15 minutes via `vercel.json`'s `crons` block (Owner
+ * decision, 2026-12-26) — same cadence as sync-external-calendars/poll-email-replies.
+ * Vercel Cron runs on the production deployment only and sends
+ * `Authorization: Bearer $CRON_SECRET` itself.
  */
 export const maxDuration = 60;
 

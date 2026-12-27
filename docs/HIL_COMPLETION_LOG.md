@@ -4,6 +4,20 @@
 
 ---
 
+## 2026-12-26 — Schedule the Airbnb email enrichment cron in vercel.json (chore/schedule-airbnb-email-sync-cron)
+
+Area: Website
+
+Status: Committed locally on `chore/schedule-airbnb-email-sync-cron`. No code logic change, no migration.
+
+### Outcome
+The Owner decided to schedule the Phase 5/P06 ([DEC-049](HIL_DECISIONS.md)) `GET
+/api/cron/sync-airbnb-emails` route, previously built but deliberately left unscheduled.
+`vercel.json`'s `crons` array now includes it at `*/15 * * * *` (same cadence as
+`sync-external-calendars`/`poll-email-replies`), alongside the existing three entries. The
+route's own header comment was updated to state it is scheduled; its fail-closed
+`CRON_SECRET` auth, read-only IMAP behavior, and every other decided mechanic are unchanged.
+
 ## 2026-12-26 — GuestStay admin detail: clarify optional Actual Check-In/Out labels, show scheduled dates prominently (chore/guest-stay-actual-times-labels)
 
 Area: Website
