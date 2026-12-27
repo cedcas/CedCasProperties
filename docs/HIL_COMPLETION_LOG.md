@@ -4,7 +4,24 @@
 
 ---
 
-## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 5/P06 — Airbnb email enrichment (feat/ugsr-phase-5-email-enrichment)
+## 2026-12-26 — GuestStay admin detail: clarify optional Actual Check-In/Out labels, show scheduled dates prominently (chore/guest-stay-actual-times-labels)
+
+Area: Website
+
+Status: Committed locally on `chore/guest-stay-actual-times-labels`. Admin UI copy/layout only — no API, schema, or migration change.
+
+### Outcome
+The Owner read the `/admin/guest-stays/[id]` Stay Dates card and mistook the blank "Actual
+check-in"/"Actual check-out" inputs for missing scheduled dates, since the scheduled dates
+were only mentioned inside a small muted sentence. Fixed in
+`src/components/admin/GuestStayAdminEditor.tsx`: the card now shows prominent, labeled
+"Scheduled check-in"/"Scheduled check-out" read-only values (YYYY-MM-DD, "—" when null)
+at the top, rendered identically regardless of `sourceChannel` (HIL/Airbnb/manual); the
+explanatory sentence below is shortened to just where dates are controlled, since the
+dates themselves are no longer only stated there. The two optional override inputs are now
+labeled "Actual check-in (optional)" / "Actual check-out (optional)" with a muted helper
+line ("Leave blank for standard check-in/checkout times...") tied to both inputs via
+`aria-describedby`.
 
 Area: Website
 
