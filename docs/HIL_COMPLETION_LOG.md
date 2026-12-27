@@ -4,6 +4,33 @@
 
 ---
 
+## 2026-12-26 — TEMPORARY December 2026 Airbnb GuestStay backfill route removed (DEC-048) (chore/remove-temp-dec-2026-guest-stay-backfill)
+
+Area: Website (UGSR)
+
+Status: Built and tested on `chore/remove-temp-dec-2026-guest-stay-backfill` (from
+`origin/dev` at `30c8d59`). No migration, no schema change.
+
+### Outcome
+The Owner confirmed on 2026-12-26 that the December 2026 Airbnb GuestStay backfill (see
+the entry directly below) was applied in production. Per [DEC-048](HIL_DECISIONS.md),
+the now-unneeded TEMPORARY route and its pure helper were deleted:
+`src/app/api/admin/dev/backfill-dec-2026-guest-stays/route.ts` (and its now-empty parent
+directory), `src/lib/dec-2026-guest-stay-backfill.ts`, and both test files
+(`src/lib/__tests__/dec-2026-guest-stay-backfill.test.ts` and `-route.test.ts`). No other
+code referenced either module. `guest-stay-one-way-invariant.test.ts` is unmodified and
+still passes. Lint/typecheck/`vitest run` clean (351 files / 6,669 tests); committed
+locally, **not pushed, no PR** (explicit task constraint).
+
+### Material Changes
+- Deleted `src/app/api/admin/dev/backfill-dec-2026-guest-stays/route.ts`.
+- Deleted `src/lib/dec-2026-guest-stay-backfill.ts`.
+- Deleted `src/lib/__tests__/dec-2026-guest-stay-backfill.test.ts` and `-route.test.ts`.
+- `docs/HIL_DECISIONS.md` (DEC-048 Removal section), this entry, and
+  `HIL_PROJECT_STATUS.md`.
+
+---
+
 ## 2026-12-26 — TEMPORARY December 2026 Airbnb GuestStay backfill route (DEC-048) (chore/temp-dec-2026-guest-stay-backfill)
 
 Area: Website (UGSR)
@@ -36,9 +63,8 @@ passes. The real December reservation data is never hardcoded — only synthetic
 - `docs/HIL_DECISIONS.md` (DEC-048), this entry, and `HIL_PROJECT_STATUS.md`.
 
 ### Next
-Owner runs the dry run, reviews the plan, then applies it. Once confirmed, delete the route
-and the lib module (plus their tests) in a follow-up PR — same precedent as the
-`fix-b34-speed`/`fix-drive-times`/`fix-listing-presentation` route removals.
+Done — see the entry directly above: the Owner confirmed the backfill applied in
+production, and the route/lib/tests were deleted the same day.
 
 ---
 
