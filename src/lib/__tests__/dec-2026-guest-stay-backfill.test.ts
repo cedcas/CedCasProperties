@@ -206,8 +206,24 @@ describe("planDecember2026Backfill", () => {
     expect(provenance.guestFirstName).toMatchObject({ verified: true, source: "airbnb_email" });
   });
 
-  it("enriches an existing row matched by (propertyId, dates) when codes differ", () => {
+  it("conflicts (does not enrich) a date match whose stored row already has a different reservation code", () => {
     const existing = candidate({ id: 56, externalReservationCode: "DIFFERENT1" });
+    const plan = planDecember2026Backfill({
+      stays: [validatedStay()],
+      airbnbCandidates: [existing],
+      directBookingCandidates: [],
+      includeDirectBookings: true,
+      actorId: ACTOR_ID,
+      now: NOW,
+    });
+    expect(plan.airbnbEnrich).toHaveLength(0);
+    expect(plan.airbnbCreate).toHaveLength(0);
+    expect(plan.airbnbConflict).toHaveLength(1);
+    expect(plan.airbnbConflict[0].candidateIds).toEqual([56]);
+  });
+
+  it("enriches an existing row matched by (propertyId, dates) when the stored code is blank", () => {
+    const existing = candidate({ id: 56, externalReservationCode: null });
     const plan = planDecember2026Backfill({
       stays: [validatedStay()],
       airbnbCandidates: [existing],
@@ -336,7 +352,7 @@ describe("planDecember2026Backfill", () => {
     expect(plan.airbnbConflict).toHaveLength(1);
   });
 
-  it("conflicts both input stays when two inputs map to the same existing row", () => {
+  it("stayA enriches by exact code match while stayB independently conflicts on the same row (different stored code, date-only match)", () => {
     const existing = candidate({ id: 66, externalReservationCode: "SHAREDCODE" });
     const stayA = validatedStay({ externalReservationCode: "SHAREDCODE" });
     const stayB = validateBackfillRequest(
@@ -351,7 +367,35 @@ describe("planDecember2026Backfill", () => {
       actorId: ACTOR_ID,
       now: NOW,
     });
-    // stayA matches by code; stayB matches the same row by (propertyId, dates) since no code match.
+    // stayA matches by exact code and enriches normally; stayB only date-matches the same row,
+    // but that row already stores a different non-empty code, so stayB conflicts on its own
+    // (not via the "two stays claim one row" collision path).
+    expect(plan.airbnbEnrich).toHaveLength(1);
+    expect(plan.airbnbEnrich[0].existingId).toBe(66);
+    expect(plan.airbnbConflict).toHaveLength(1);
+    expect(plan.airbnbConflict[0].candidateIds).toEqual([66]);
+  });
+
+  it("conflicts both input stays when two inputs date-match the same blank-code existing row", () => {
+    const existing = candidate({ id: 67, externalReservationCode: null });
+    const stayA = validateBackfillRequest(
+      { stays: [rawStay({ externalReservationCode: "CODEA1" })] },
+      PROPERTIES
+    ).stays[0];
+    const stayB = validateBackfillRequest(
+      { stays: [rawStay({ externalReservationCode: "CODEB1" })] },
+      PROPERTIES
+    ).stays[0];
+    const plan = planDecember2026Backfill({
+      stays: [stayA, stayB],
+      airbnbCandidates: [existing],
+      directBookingCandidates: [],
+      includeDirectBookings: true,
+      actorId: ACTOR_ID,
+      now: NOW,
+    });
+    // Neither stay has a code match; both date-match the same blank-code row, which is eligible
+    // for either — the ambiguity is flagged as a conflict for both instead of either silently winning.
     expect(plan.airbnbConflict).toHaveLength(2);
     expect(plan.airbnbEnrich).toHaveLength(0);
   });

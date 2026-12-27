@@ -2739,14 +2739,19 @@ projection (UGSR §12 item 7/Phase 1 gap-filling).
   (unit-tested without a DB); the route does every DB read/write.
 - Reconciliation matches each input stay against unmerged `sourceChannel: "airbnb"`
   `GuestStay` rows — by `externalReservationCode` first (case-insensitive/trimmed/exact),
-  then by `(propertyId, checkInDate, checkOutDate)` — and plans `create`, `enrich` (identity
-  fields + `reservationStatus` only when the input says cancelled; never flips an existing
+  then by `(propertyId, checkInDate, checkOutDate)` among rows whose stored code is
+  null/blank (a date match never enriches a row that already carries a *different*
+  non-empty reservation code — that would attach one reservation's guest details onto a
+  different reservation that happens to share the same property and exact dates, e.g. a
+  cancelled stay and a later confirmed one) — and plans `create`, `enrich` (identity fields
+  + `reservationStatus` only when the input says cancelled; never flips an existing
   cancelled row back to confirmed; never touches dates or `externalCalendarEventId`), `skip`
   (already-verified and unchanged — idempotent re-runs), or `conflict` (ambiguous code/date
-  match, a code pointing at a different property, or two input stays landing on the same
-  existing row). Enriched/created fields are marked `{ source: "airbnb_email", verified:
-  true }` in `fieldProvenance`, the same provenance mechanism Phase 3 (P04) admin edits use,
-  so a later iCal sync never silently overwrites them.
+  match, a code pointing at a different property, a date match whose row already stores a
+  different reservation code, or two input stays landing on the same existing row).
+  Enriched/created fields are marked `{ source: "airbnb_email", verified: true }` in
+  `fieldProvenance`, the same provenance mechanism Phase 3 (P04) admin edits use, so a later
+  iCal sync never silently overwrites them.
 - Only `GuestStay` is ever written — never `Booking`, `AvailabilityBlock`, or
   `ExternalCalendarEvent` (the one-way-invariant test, `guest-stay-one-way-invariant.test.ts`,
   is unmodified and still passes).

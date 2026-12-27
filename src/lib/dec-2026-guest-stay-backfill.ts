@@ -304,6 +304,27 @@ type MatchResult =
   | { kind: "match"; candidate: AirbnbCandidateRow }
   | { kind: "conflict"; reason: string; candidateIds: number[] };
 
+function isBlankCode(code: string | null): boolean {
+  return code === null || code.trim() === "";
+}
+
+/** True when `code` is non-blank and equals `codeNorm` (already lowercased, trimmed). */
+function codeEqualsNorm(code: string | null, codeNorm: string): boolean {
+  return !isBlankCode(code) && code!.trim().toLowerCase() === codeNorm;
+}
+
+/**
+ * A date match may only be used to enrich a row that doesn't already carry someone else's
+ * reservation code — otherwise one reservation's guest details could land on a different
+ * reservation that happens to share the same property and exact dates (e.g. a cancelled stay
+ * and a later confirmed one). A row is eligible when its stored code is null/blank or equals
+ * the input code (the latter can't actually occur here since an exact code match is handled
+ * before this is ever called).
+ */
+function isEligibleDateMatch(c: AirbnbCandidateRow, codeNorm: string): boolean {
+  return isBlankCode(c.externalReservationCode) || codeEqualsNorm(c.externalReservationCode, codeNorm);
+}
+
 /** Code match first (exact, trimmed, case-insensitive), then (propertyId, dates) among the rest. */
 function findMatch(stay: ValidatedBackfillStay, candidates: AirbnbCandidateRow[]): MatchResult {
   const codeNorm = stay.externalReservationCode.toLowerCase();
@@ -335,15 +356,34 @@ function findMatch(stay: ValidatedBackfillStay, candidates: AirbnbCandidateRow[]
       c.checkInDate.getTime() === stay.checkInDate.getTime() &&
       c.checkOutDate.getTime() === stay.checkOutDate.getTime()
   );
-  if (dateMatches.length > 1) {
+  if (dateMatches.length === 0) return { kind: "none" };
+
+  if (dateMatches.length === 1) {
+    const match = dateMatches[0];
+    if (!isEligibleDateMatch(match, codeNorm)) {
+      return {
+        kind: "conflict",
+        reason: "This date match already stores a different reservation code.",
+        candidateIds: [match.id],
+      };
+    }
+    return { kind: "match", candidate: match };
+  }
+
+  const eligible = dateMatches.filter((c) => isEligibleDateMatch(c, codeNorm));
+  if (eligible.length === 1) return { kind: "match", candidate: eligible[0] };
+  if (eligible.length === 0) {
     return {
       kind: "conflict",
-      reason: "Multiple existing Airbnb stays match these dates on this property.",
+      reason: "Multiple existing Airbnb stays match these dates on this property, each with a different reservation code.",
       candidateIds: dateMatches.map((c) => c.id),
     };
   }
-  if (dateMatches.length === 1) return { kind: "match", candidate: dateMatches[0] };
-  return { kind: "none" };
+  return {
+    kind: "conflict",
+    reason: "Multiple existing Airbnb stays match these dates on this property.",
+    candidateIds: eligible.map((c) => c.id),
+  };
 }
 
 function buildCreateItem(stay: ValidatedBackfillStay, stayIndex: number, actorId: number, now: Date): AirbnbCreateItem {

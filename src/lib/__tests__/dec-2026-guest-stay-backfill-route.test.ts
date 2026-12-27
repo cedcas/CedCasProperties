@@ -207,6 +207,22 @@ describe("POST — apply", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
+  it("409 and writes nothing when a date match already stores a different reservation code", async () => {
+    db.guestStay.findMany.mockResolvedValue([
+      { id: 3, propertyId: 10, checkInDate: new Date("2026-12-20T00:00:00Z"), checkOutDate: new Date("2026-12-22T00:00:00Z"), externalReservationCode: "DIFFERENTCODE", guestFirstName: null, guestLastName: null, guestPhone: null, guestEmail: null, guestCount: null, reservationStatus: "confirmed", dataCompletenessStatus: "minimal", fieldProvenance: null },
+    ]);
+    const dry = await (await post({ stays: [stay()] })).json();
+    expect(dry.counts.airbnbConflict).toBe(1);
+    expect(dry.counts.airbnbEnrich).toBe(0);
+
+    const res = await post({ stays: [stay()], confirm: CONFIRM, planHash: dry.planHash });
+    expect(res.status).toBe(409);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.guestStay.create).not.toHaveBeenCalled();
+    expect(db.guestStay.update).not.toHaveBeenCalled();
+    expect(logAction).not.toHaveBeenCalled();
+  });
+
   it("creates a missing confirmed Airbnb stay, in one transaction, and logs a count-only summary", async () => {
     const dry = await (await post({ stays: [stay()] })).json();
     const res = await post({ stays: [stay()], confirm: CONFIRM, planHash: dry.planHash });
