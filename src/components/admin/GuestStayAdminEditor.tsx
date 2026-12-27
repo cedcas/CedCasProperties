@@ -218,32 +218,39 @@ export default function GuestStayAdminEditor({ stay }: { stay: GuestStayDetail }
       {/* Dates */}
       <section className="bg-white rounded-[16px] p-6 shadow-[0_2px_12px_rgba(44,44,44,.07)] border border-black/[.04]">
         <h2 className="font-serif font-semibold text-charcoal text-[1rem] mb-4">Stay Dates</h2>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+          <ReadOnlyValue label="Scheduled check-in" value={stay.checkInDate?.slice(0, 10) ?? "—"} />
+          <ReadOnlyValue label="Scheduled check-out" value={stay.checkOutDate?.slice(0, 10) ?? "—"} />
+        </div>
+
         {!stay.datesEditable ? (
           <p className="text-[13px] text-charcoal/60">
-            Dates for a {stay.sourceChannel === "hil" ? "HIL direct booking" : "calendar-synced"} stay are controlled by its{" "}
             {stay.sourceChannel === "hil" ? (
-              <a href={`/admin/bookings/${stay.bookingId}`} className="text-forest font-semibold hover:underline">booking record</a>
+              <>
+                Scheduled dates for a HIL direct booking are controlled by its{" "}
+                <a href={`/admin/bookings/${stay.bookingId}`} className="text-forest font-semibold hover:underline">booking record</a>
+                , not here.
+              </>
             ) : (
-              "Airbnb calendar event"
+              "Scheduled dates for a calendar-synced stay are controlled by its Airbnb calendar event, not here."
             )}
-            , not here. Check-in <strong>{stay.checkInDate?.slice(0, 10) ?? "—"}</strong>, check-out{" "}
-            <strong>{stay.checkOutDate?.slice(0, 10) ?? "—"}</strong>.
           </p>
         ) : (
-          <p className="text-[13px] text-charcoal/60">
-            Check-in <strong>{stay.checkInDate?.slice(0, 10) ?? "—"}</strong>, check-out <strong>{stay.checkOutDate?.slice(0, 10) ?? "—"}</strong>.
-            A manual stay&apos;s dates can be corrected by cancelling and re-creating it.
-          </p>
+          <p className="text-[13px] text-charcoal/60">A manual stay&apos;s dates can be corrected by cancelling and re-creating it.</p>
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-          <Field label="Actual check-in">
-            <input type="datetime-local" value={actualCheckInAt} onChange={(e) => setActualCheckInAt(e.target.value)} className={inputCls} />
+          <Field label="Actual check-in (optional)">
+            <input type="datetime-local" value={actualCheckInAt} onChange={(e) => setActualCheckInAt(e.target.value)} className={inputCls} aria-describedby="actual-times-help" />
           </Field>
-          <Field label="Actual check-out">
-            <input type="datetime-local" value={actualCheckOutAt} onChange={(e) => setActualCheckOutAt(e.target.value)} className={inputCls} />
+          <Field label="Actual check-out (optional)">
+            <input type="datetime-local" value={actualCheckOutAt} onChange={(e) => setActualCheckOutAt(e.target.value)} className={inputCls} aria-describedby="actual-times-help" />
           </Field>
         </div>
+        <p id="actual-times-help" className="text-[12px] text-charcoal/45 mt-2">
+          Leave blank for standard check-in/checkout times. Set only to log an early check-in, early checkout, or late checkout (updates the active guest window).
+        </p>
         <button onClick={saveActualTimes} disabled={!!saving || stay.mergedIntoStayId !== null} className={btnPrimary}>
           {saving === "actualTimes" ? "Saving…" : "Save Actual Times"}
         </button>
@@ -357,6 +364,15 @@ function Field({ label, provenance, children }: { label: string; provenance?: Pr
       </span>
       {children}
     </label>
+  );
+}
+
+function ReadOnlyValue({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <span className="block text-[12px] font-semibold text-charcoal/60 uppercase tracking-wide mb-1.5">{label}</span>
+      <div className="text-[13.5px] font-semibold text-charcoal px-3 py-2.5 rounded-[9px] bg-black/[.03] border border-black/[.06]">{value}</div>
+    </div>
   );
 }
 
