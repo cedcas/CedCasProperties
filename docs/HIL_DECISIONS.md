@@ -2662,3 +2662,54 @@ is a summary only.
 `docs/HIL_SEO_SPECIFICATION.md` for the reconciled current state — several items above
 (the `hil-seo`/Yoast cutover sequence, article #6's redirect, `stay_match_click`) remain
 open and are **not** closed by this migration.
+
+---
+
+**Placement note:** DEC-046 is reserved by PR #153 (`feat/ugsr-phase-4-api`, UGSR Phase 4),
+which inserts it immediately before the `## Migrated SEO Decisions` heading above. PR #153
+has since merged into `dev`, so DEC-046 is now on `dev`. To avoid a merge conflict at that
+insertion point, DEC-047 below is appended at the very end of the file instead of in
+`DEC-###` numeric sequence; it may be moved into sequence later.
+
+## DEC-047 — `/privacy` discloses reservation data synchronized from third-party booking platforms such as Airbnb (UGSR §12 item 4, RA 10173 transparency)
+
+Date: 2026-12-26
+Status: Implemented on `content/privacy-airbnb-sync-disclosure`, targeting `dev`. No
+migration, no schema change. **Must be on production before UGSR Phases 2–4 are released
+to production** — those phases ingest and manage Airbnb-sourced guest data that this
+disclosure covers (UGSR §9/§9.1/§12 item 4).
+Area: Website (privacy/compliance)
+
+### Decision
+Per the Owner-approved UGSR planning specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §9, §9.1, §12 item 4) and Cedric's
+approval on 2026-12-26 ("Proceed with the privacy"), `src/app/privacy/page.tsx` is updated:
+
+- **§2 "Information We Collect"** gains a paragraph disclosing that when a guest books
+  through a third-party booking platform such as Airbnb, HIL receives and synchronizes
+  reservation details from that platform (stay dates, a booking reference, and any guest
+  contact or arrival details provided for the stay) into its own internal stay-management
+  systems, for operational purposes — preparing the property, coordinating check-in and
+  access, and sending guest welcome and support messages — naming the Philippine Data
+  Privacy Act of 2012 (RA 10173), consistent with how §3 already references it.
+- **§6 "Data Retention"** gains a sentence stating that reservation details received from
+  such platforms are kept under the same retention approach described there, and that a
+  guest may contact HIL to ask about, correct, or request deletion of that information,
+  subject to legal retention requirements.
+- The "Last updated" date moves to December 26, 2026.
+
+The wording deliberately matches what UGSR actually does today, not a future state: iCal
+sync provides stay dates and a reservation reference only; guest contact/arrival details for
+an Airbnb stay are only ever manually enriched by HIL staff today, never automatically
+ingested — hence "any ... provided for the stay," not a blanket claim. It does not claim
+automated Airbnb email ingestion or automated welcome-message sending (neither is built),
+and it discloses nothing about internal architecture, table/model names, API details, or
+SmartLock codes/PINs (§9.2).
+
+### Implications
+- Closes UGSR §12 item 4, the last Owner decision item blocking Phases 2 (P03), 3 (P04),
+  and 4 (P05) from reaching production. All three are merged into `dev` but not yet
+  released to production — see [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md).
+- No code path changed — copy and documentation only.
+- Test: a render test asserts the privacy page includes the Airbnb/third-party disclosure
+  and the updated "Last updated" date.
