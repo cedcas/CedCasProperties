@@ -115,8 +115,8 @@ the guest-stay list/detail/create screens, and every admin write action §6.3 ca
 Area: Website (privacy/compliance)
 
 Status: Built and tested on `content/privacy-airbnb-sync-disclosure` (from `origin/dev` at
-`80bfb57`), committed, not pushed, no PR. Copy/docs only — no migration, no schema change.
-See [DEC-047](HIL_DECISIONS.md).
+`80bfb57`), committed on `content/privacy-airbnb-sync-disclosure`, targeting `dev`. Copy/docs
+only — no migration, no schema change. See [DEC-047](HIL_DECISIONS.md).
 
 ### Outcome
 Closes UGSR §12 item 4 (`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §9/§9.1), the
@@ -143,7 +143,7 @@ before any later UGSR phase reaches production.
 ### Follow-up / Known gaps
 - Not yet pushed; no PR opened into `dev`.
 - Must be live on production before UGSR Phases 2–4 (Airbnb iCal sync onward) are released
-  to production — those phases remain otherwise unmerged.
+  to production — those phases are merged into `dev` but not yet on production.
 
 ---
 

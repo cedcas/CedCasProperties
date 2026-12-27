@@ -2567,9 +2567,10 @@ open and are **not** closed by this migration.
 ---
 
 **Placement note:** DEC-046 is reserved by PR #153 (`feat/ugsr-phase-4-api`, UGSR Phase 4),
-which inserts it immediately before the `## Migrated SEO Decisions` heading above. To avoid
-a merge conflict at that insertion point, DEC-047 below is appended at the very end of the
-file instead of in `DEC-###` numeric sequence; it may be moved into sequence later.
+which inserts it immediately before the `## Migrated SEO Decisions` heading above. PR #153
+has since merged into `dev`, so DEC-046 is now on `dev`. To avoid a merge conflict at that
+insertion point, DEC-047 below is appended at the very end of the file instead of in
+`DEC-###` numeric sequence; it may be moved into sequence later.
 
 ## DEC-047 — `/privacy` discloses reservation data synchronized from third-party booking platforms such as Airbnb (UGSR §12 item 4, RA 10173 transparency)
 
@@ -2607,9 +2608,9 @@ and it discloses nothing about internal architecture, table/model names, API det
 SmartLock codes/PINs (§9.2).
 
 ### Implications
-- Closes UGSR §12 item 4, the last Owner decision item blocking Phase 2 (P03) and
-  Phase 3 (P04) from reaching production (both still otherwise unmerged — see
-  [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md)).
+- Closes UGSR §12 item 4, the last Owner decision item blocking Phases 2 (P03), 3 (P04),
+  and 4 (P05) from reaching production. All three are merged into `dev` but not yet
+  released to production — see [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md).
 - No code path changed — copy and documentation only.
 - Test: a render test asserts the privacy page includes the Airbnb/third-party disclosure
   and the updated "Last updated" date.
