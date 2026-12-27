@@ -2713,3 +2713,64 @@ SmartLock codes/PINs (§9.2).
 - No code path changed — copy and documentation only.
 - Test: a render test asserts the privacy page includes the Airbnb/third-party disclosure
   and the updated "Last updated" date.
+
+---
+
+## DEC-048 — TEMPORARY admin route for the December 2026 Airbnb GuestStay backfill
+
+Date: 2026-12-26
+Status: Built on `chore/temp-dec-2026-guest-stay-backfill` (from `origin/dev` at `7b7ac61`).
+No migration, no schema change. **DELETE the route and its lib module once the Owner has
+run the backfill and confirmed it.**
+Area: Website (UGSR)
+
+### Decision
+Owner-approved, same safety pattern as the prior TEMPORARY `DEC-012` routes (e.g.
+`fix-b34-capacity`): `POST /api/admin/dev/backfill-dec-2026-guest-stays` reconciles a batch
+of December 2026 Airbnb reservations — captured from confirmation emails, since Airbnb's
+iCal feed never carries guest identity — against the existing `GuestStay` registry, and
+separately backfills any December 2026 HIL direct `Booking` still missing its `GuestStay`
+projection (UGSR §12 item 7/Phase 1 gap-filling).
+
+- The real December reservation data is never hardcoded anywhere in this repo. The route
+  takes the Airbnb stays array in the POST JSON body at runtime only (synthetic examples
+  only in code/tests/docs, e.g. "Guest A", `HM00000001`).
+- Pure validation/matching/plan-hash logic lives in `src/lib/dec-2026-guest-stay-backfill.ts`
+  (unit-tested without a DB); the route does every DB read/write.
+- Reconciliation matches each input stay against unmerged `sourceChannel: "airbnb"`
+  `GuestStay` rows — by `externalReservationCode` first (case-insensitive/trimmed/exact),
+  then by `(propertyId, checkInDate, checkOutDate)` among rows whose stored code is
+  null/blank (a date match never enriches a row that already carries a *different*
+  non-empty reservation code — that would attach one reservation's guest details onto a
+  different reservation that happens to share the same property and exact dates, e.g. a
+  cancelled stay and a later confirmed one) — and plans `create`, `enrich` (identity fields
+  + `reservationStatus` only when the input says cancelled; never flips an existing
+  cancelled row back to confirmed; never touches dates or `externalCalendarEventId`), `skip`
+  (already-verified and unchanged — idempotent re-runs), or `conflict` (ambiguous code/date
+  match, a code pointing at a different property, a date match whose row already stores a
+  different reservation code, or two input stays landing on the same existing row).
+  Enriched/created fields are marked `{ source: "airbnb_email", verified: true }` in
+  `fieldProvenance`, the same provenance mechanism Phase 3 (P04) admin edits use, so a later
+  iCal sync never silently overwrites them.
+- Only `GuestStay` is ever written — never `Booking`, `AvailabilityBlock`, or
+  `ExternalCalendarEvent` (the one-way-invariant test, `guest-stay-one-way-invariant.test.ts`,
+  is unmodified and still passes).
+- Dry run (no `confirm`/`planHash` in the body) returns the plan and a deterministic sha256
+  `planHash`, excluding timestamps, so dry run and apply hash identically given the same
+  data. Apply (`confirm: "APPLY-DEC-2026-GUEST-STAYS"` + the dry run's `planHash`) recomputes
+  the plan fresh and writes nothing if the hash no longer matches or any conflict remains;
+  otherwise every create/enrich runs in one `$transaction`, followed by one summary
+  `AdminLog` entry (module `guestStays`, counts and `planHash` only — never a guest name or
+  reservation code).
+- Auth: signed-in `AdminUser` whose DB role is `admin` **and** who holds the `guestStays`
+  permission — a manager is rejected even if the permission flag is set, same as every other
+  `guestStays` admin action being manager-permissionable does not extend to this one-off.
+  `Cache-Control: private, no-store` on every response, including errors.
+
+### Implications
+- Not yet run against any database. The Owner runs the dry run, reviews the plan, then
+  applies it once ready.
+- Delete `src/app/api/admin/dev/backfill-dec-2026-guest-stays/` and
+  `src/lib/dec-2026-guest-stay-backfill.ts` (plus their tests) in a follow-up PR after the
+  backfill is confirmed — same precedent as the `fix-b34-speed`/`fix-drive-times`/
+  `fix-listing-presentation` route removals.
