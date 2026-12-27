@@ -1,6 +1,6 @@
 # HIL Feature Spec — Unified Guest Stay Registry (UGSR)
 
-**Status:** **Approved Planning Specification (Dec 26, 2026).** The Owner accepted all 14 recommended §12 decisions on Dec 26, 2026. Phase 0.5 and Phase 1 (P02) are implemented and merged (DEC-045). Phase 2 (P03) — Airbnb iCal integration — is implemented on branch `feat/ugsr-phase-2-ical`, not yet merged: see the Phase 2 findings notes under §4 and §5.1 below. **Phase 3 (P04) — the admin interface — is implemented on branch `feat/ugsr-phase-3-admin`, not yet merged, and its one additive migration (`AdminPermission.guestStays`) is applied on dev, pending Owner approval + production**: see the Phase 3 implementation notes under §6 below. **Phase 4 (P05) — the Secure Guest Stay v1 API, MVP complete — is implemented on branch `feat/ugsr-phase-4-api`, not yet merged, and its one additive migration (`ApiClient`/`ApiClientProperty`/`ApiAccessLog`) is not yet applied to any database**: see the Phase 4 implementation notes under §7.10 below. Every remaining implementation phase still requires the Owner's go-ahead, and every migration still follows the standard dev → Owner approval → production sequence (DEC-026). Approving this specification does not authorize code, migrations, vendor setup or deploys.
+**Status:** **Approved Planning Specification (Dec 26, 2026).** The Owner accepted all 14 recommended §12 decisions on Dec 26, 2026. Phase 0.5 and Phase 1 (P02) are implemented and merged (DEC-045). Phase 2 (P03) — Airbnb iCal integration — is implemented on branch `feat/ugsr-phase-2-ical`, not yet merged: see the Phase 2 findings notes under §4 and §5.1 below. **Phase 3 (P04) — the admin interface — is implemented on branch `feat/ugsr-phase-3-admin`, not yet merged, and its one additive migration (`AdminPermission.guestStays`) is applied on dev, pending Owner approval + production**: see the Phase 3 implementation notes under §6 below. **Phase 4 (P05) — the Secure Guest Stay v1 API, MVP complete — is implemented on branch `feat/ugsr-phase-4-api`, not yet merged, and its one additive migration (`ApiClient`/`ApiClientProperty`/`ApiAccessLog`) is not yet applied to any database**: see the Phase 4 implementation notes under §7.10 below. **Phase 5 (P06) — post-MVP Airbnb email enrichment — is implemented on branch `feat/ugsr-phase-5-email-enrichment`, not yet merged, and its one additive migration (`ProcessedAirbnbEmail`) is not yet applied to any database**: see the Phase 5 implementation notes under §8.5 below (DEC-049). Every remaining implementation phase still requires the Owner's go-ahead, and every migration still follows the standard dev → Owner approval → production sequence (DEC-026). Approving this specification does not authorize code, migrations, vendor setup or deploys.
 **Estimate:** ~8.5–10.5 development sessions through MVP (Phases 0.5–4, P02–P05); +3–4 sessions for post-MVP email enrichment (Phase 5, P06). See §10.
 **Date:** 2026-12-26
 **Base commit:** `23365d5` (branch `docs/ugsr-plan`, worktree `ugsr-plan`)
@@ -724,6 +724,67 @@ Implemented substantially as recommended above (§7), with these choices recorde
 - **Out-of-order support:** an Airbnb notification email can arrive before iCal sync notices the corresponding calendar event, or vice versa. If step 4 finds no existing `GuestStay`, it creates a new provisional one in `needs_review` rather than failing — to be reconciled with the iCal-derived row once it appears, through the same manual duplicate-resolution action in §6. This is flagged as the trickiest edge case and is **deliberately deferred** to detailed design with the Owner once real email samples exist, not solved definitively in this document.
 - **No scraping, no automated Airbnb login, no private API** — satisfied by construction: this design is forward-only (mailbox + IMAP), never a browser automation or reverse-engineered endpoint.
 - Manual enrichment (§6) remains the permanent fallback after this ships, unchanged.
+
+### 8.5 Phase 5 (P06) implementation notes (Dec 26, 2026, branch `feat/ugsr-phase-5-email-enrichment`, not yet merged)
+
+The §8.1 blocker is cleared — the Owner authorized Phase 5 the same day (7:18 PM CT, "Start
+it right away") against real observed Airbnb confirmation/alteration/cancellation/reminder
+emails. Implemented substantially as recommended above, with these choices recorded (see
+[DEC-049](../HIL_DECISIONS.md) for the full writeup):
+
+- **Initial mailbox is Cedric's own Titan `INBOX/Airbnb/Reservation` folder, read-only,
+  direct mode** — not yet a dedicated forwarding mailbox. Every connection parameter (host,
+  port, user, password, folder, mode, forwarder allowlist, lookback, max messages) is a
+  Vercel env var (`AIRBNB_SYNC_IMAP_*`, `AIRBNB_SYNC_MODE`, `AIRBNB_SYNC_ALLOWED_FORWARDERS`
+  — see DEC-049's full list), so the later switch to a dedicated forwarding mailbox is an
+  env-var change with zero code changes, exactly as this section originally called for.
+- **Real header shape required a documented authenticity-aggregation choice.** Titan splits
+  `Authentication-Results` across two headers for the same hop (one carries only `dmarc=`,
+  the other only `dkim=`), and `spf=` is frequently absent from both (a separate
+  `Received-SPF:` header carries it instead). `src/lib/airbnb-email-auth.ts` aggregates
+  across every `Authentication-Results` header present rather than restricting to a single
+  "topmost" one, since reliably identifying which header belongs to the real receiving MTA
+  in general needs foreknowledge of its authserv-id — see the file's own header comment for
+  the full reasoning and the narrow case this leaves open.
+- **Real body structure required a documented date-inference rule.** A reminder's
+  Check-in/Checkout line frequently omits the year (e.g. "Mon, Dec 28"). Rather than a
+  forward-only "nearest future year" guess, the shipped rule picks whichever of the email's
+  own year ± 1 lands closest in absolute time to the email's own send date — handling a
+  December/January boundary correctly in either direction without a separate special case.
+- **The out-of-order problem this section flagged as "deliberately deferred" turned out to
+  need no new mechanism at all.** Rather than Phase 5 inventing its own provisional-row/
+  reconciliation logic for the email-before-iCal direction, the EXISTING Phase 2 overlap-
+  ambiguity check (`reconcileGuestStaysFromExternalEvents`, unchanged) already flags the
+  second (iCal) row `needs_review` once it notices the first (email-created) unlinked row
+  overlapping its dates — converging through the EXISTING Phase 3 admin-merge action. Phase
+  5 only had to make sure its own email-created row looks exactly like any other unlinked
+  `sourceChannel: "airbnb"` row to that existing check, which it already does by
+  construction (same table, same conventions). The iCal-before-email direction is simpler
+  still: the email just matches the already-linked row by its iCal-captured reservation code
+  and enriches it in place.
+- **Precedence/ordering reuses `fieldProvenance`, including for information this spec didn't
+  originally model.** A field whose provenance is `verified: true` is never overwritten by
+  an email value (the exact Phase 1/2 mechanism, reused unmodified). For a NEW problem this
+  spec didn't anticipate — an older email processed after a newer one already updated the
+  same stay — Phase 5 adds an untyped `__airbnbEmail: { lastMessageDate }` sidecar INSIDE the
+  same `fieldProvenance` JSON blob rather than a new schema column, since
+  `parseFieldProvenance`/`serializeFieldProvenance` already round-trip unknown keys
+  unchanged. Cancellation is intentionally exempt from this ordering guard — it's a one-way
+  terminal state, applied unconditionally except for an admin `reservationStatus` lock.
+- **One additive migration**: `prisma/migrations/20261226150000_add_processed_airbnb_email/`
+  — `ProcessedAirbnbEmail` only, zero changes to any existing table. **Not applied to any
+  database by this PR** (DEC-026). Deviates from this document's own §3.2 model sketch in
+  one way: `messageId`'s unique index covers only a 768-character prefix of its full
+  `VARCHAR(998)` column, the same InnoDB-key-length-cap gotcha already documented for
+  `GuestMessage.messageId` — see DEC-049 for the full reasoning. Also adds a small `outcome`
+  column beyond the sketch, for audit/response-aggregation convenience.
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data, DEC-047) already
+  covers this phase's behavior — its wording was written to match what UGSR actually does,
+  which this phase extends from manual-only to also-automated enrichment; no further
+  privacy-policy change was needed.
+- The cron (`GET /api/cron/sync-airbnb-emails`) is **not scheduled by this PR** — not added
+  to `vercel.json`'s `crons` or a GitHub Actions workflow. Enabling a schedule is a later
+  Owner decision.
 
 ---
 
