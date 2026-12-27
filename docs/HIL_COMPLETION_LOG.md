@@ -23,6 +23,8 @@ labeled "Actual check-in (optional)" / "Actual check-out (optional)" with a mute
 line ("Leave blank for standard check-in/checkout times...") tied to both inputs via
 `aria-describedby`.
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 5/P06 — Airbnb email enrichment (feat/ugsr-phase-5-email-enrichment)
+
 Area: Website
 
 Status: Built and tested on `feat/ugsr-phase-5-email-enrichment` (from `origin/dev` at

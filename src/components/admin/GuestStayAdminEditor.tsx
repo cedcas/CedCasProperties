@@ -226,13 +226,15 @@ export default function GuestStayAdminEditor({ stay }: { stay: GuestStayDetail }
 
         {!stay.datesEditable ? (
           <p className="text-[13px] text-charcoal/60">
-            Controlled by its{" "}
             {stay.sourceChannel === "hil" ? (
-              <a href={`/admin/bookings/${stay.bookingId}`} className="text-forest font-semibold hover:underline">booking record</a>
+              <>
+                Scheduled dates for a HIL direct booking are controlled by its{" "}
+                <a href={`/admin/bookings/${stay.bookingId}`} className="text-forest font-semibold hover:underline">booking record</a>
+                , not here.
+              </>
             ) : (
-              "Airbnb calendar event"
+              "Scheduled dates for a calendar-synced stay are controlled by its Airbnb calendar event, not here."
             )}
-            , not here.
           </p>
         ) : (
           <p className="text-[13px] text-charcoal/60">A manual stay&apos;s dates can be corrected by cancelling and re-creating it.</p>
