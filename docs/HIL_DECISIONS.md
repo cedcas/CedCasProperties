@@ -3026,3 +3026,12 @@ and the fail-closed cron auth, read-only IMAP, dedupe, audit-logging, and out-of
 
 None — net new. Builds on DEC-045 (Phase 1/2), the Phase 3 addendum, and DEC-046 (Phase 4)
 without changing any of their decided behavior.
+
+### Addendum (2026-12-26)
+
+The Owner decided to schedule `GET /api/cron/sync-airbnb-emails` in `vercel.json`'s `crons`
+at `*/15 * * * *` — the same cadence recommended above — superseding the "not wired into
+`vercel.json`'s `crons` ... scheduling is the Owner's later decision" line. The route's
+fail-closed `CRON_SECRET` auth, read-only IMAP, and every other decided behavior are
+unchanged; only the schedule entry and the route's header comment were touched
+(`chore/schedule-airbnb-email-sync-cron`).
