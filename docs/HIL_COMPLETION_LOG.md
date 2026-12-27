@@ -4,6 +4,90 @@
 
 ---
 
+## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 5/P06 — Airbnb email enrichment (feat/ugsr-phase-5-email-enrichment)
+
+Area: Website
+
+Status: Built and tested on `feat/ugsr-phase-5-email-enrichment` (from `origin/dev` at
+`7b7ac61`, after Phase 4/P05 and the `/privacy` Airbnb-sync disclosure merged). **One
+additive migration — not applied to any database.** Not committed/pushed, no PR. See
+[DEC-049](HIL_DECISIONS.md).
+
+### Outcome
+Implements Phase 5 (P06) of the Owner-approved UGSR specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §8) — post-MVP automated enrichment
+of the registry from real Airbnb reservation-notification emails, against real observed
+confirmation/alteration/cancellation/reminder email structure (the Owner authorized starting
+this phase on Dec 26, 2026 at 7:18 PM CT).
+
+- **Migration** `prisma/migrations/20261226150000_add_processed_airbnb_email/`: one new,
+  additive table — `ProcessedAirbnbEmail` (Message-ID dedupe/audit, plus `outcome` for
+  audit/response-aggregation). Deviates from the spec's own `messageId String @unique
+  @db.VarChar(998)` sketch: `@@unique([messageId(length: 768)])` keeps the full 998-char
+  column width but indexes only a 768-char prefix — a full-width unique index would exceed
+  InnoDB's key-length cap, the same gotcha already documented for `GuestMessage.messageId`.
+  Zero changes to any existing table. `AdminLog.actorRole`'s TypeScript union gains
+  `"system"` (`src/lib/log.ts`) — no schema change, the DB column is already a free string.
+- **`src/lib/airbnb-email-imap.ts`** (new): dedicated read-only IMAP access for the Airbnb
+  sync mailbox — `isAirbnbSyncConfigured`/`loadAirbnbSyncEnvConfig` (env parsing, all
+  `AIRBNB_SYNC_*` vars, documented defaults) and `fetchAirbnbSyncMessages` (opens the
+  mailbox with `getMailboxLock(folder, { readOnly: true })`, searches by date window, a
+  cheap envelope-only pass to skip already-processed Message-IDs before the expensive
+  full-source fetch, oldest-first). Deliberately a separate client/config from
+  `src/lib/imap.ts`'s guest-reply poller (different mailbox, different env vars, different
+  dedupe model) even though both wrap the same `imapflow`/`mailparser` packages.
+- **`src/lib/airbnb-email-auth.ts`** (new): `evaluateAirbnbEmailAuthenticity` — direct-mode
+  (sender domain + DMARC-alignment + DKIM/SPF pass) and forwarded-mode (allowlist +
+  forwarding-hop auth pass, with the original Airbnb sender checked only when preserved)
+  authenticity rules, never trusting `From:` alone. Aggregates across every
+  `Authentication-Results` header present (documented simplification — see the file's own
+  header comment) to handle Titan's real observed split-header shape.
+- **`src/lib/airbnb-email.ts`** (new): `classifyAirbnbEmail` (`new_reservation |
+  modification | cancellation | reminder | unknown`, including alteration-REQUESTED/
+  declined/pending-request subjects classified `unknown` so they're never written),
+  `extractAirbnbEmailFields` (reservation code, listing slug, guest first/last name, guest
+  count excluding infants, check-in/check-out or cancellation date range), invisible-
+  character normalization, and a yearless-date resolver that picks whichever of the email's
+  year ± 1 lands closest in absolute time to the email's own send date.
+- **`src/lib/airbnb-email-match.ts`** (new): `planAirbnbEmailGuestStayAction` — pure
+  matching/precedence/ordering planner. Code-first matching, date-fallback only among
+  code-less unlinked rows, ambiguous-candidate flagging (never auto-merged), the Phase 1/2
+  `fieldProvenance.verified` precedence rule reused unmodified, an iCal-linked row's dates
+  never overwritten by a disagreeing email (flagged `needs_review` instead), and a new
+  `__airbnbEmail` provenance sidecar guarding against an older email overwriting a newer
+  one's field writes (cancellation is exempt — a one-way terminal state).
+- **`src/lib/airbnb-email-sync.ts`** (new): `processAirbnbSyncMessage` — the single DB-
+  backed entry point (dedupe → authenticity → classify → extract → match → write), building
+  a sanitized `rawExtract` (never phone numbers, PINs, email addresses, or raw body text)
+  and writing one `AdminLog` entry (`actorRole: "system"`) per create/enrich/cancel/
+  ambiguous-flag write. Reads/writes only `GuestStay`/`ProcessedAirbnbEmail`, plus a
+  read-only `Property.slug` lookup — never `Booking`, `AvailabilityBlock`, or
+  `ExternalCalendarEvent`.
+- **`GET /api/cron/sync-airbnb-emails`** (new route): fail-closed `CRON_SECRET` auth (a
+  deliberate difference from every other cron route in this repo — reading a real mailbox
+  means an unset secret is `401`, never a skipped check), graceful `200 { skipped: true,
+  reason: "not_configured" }` when the mailbox env vars are unset (no DB/IMAP connection
+  attempted), a 45-second internal time budget under the 60-second `maxDuration`, and a
+  PII-free counts-only response. **Not wired into `vercel.json`'s `crons` or a GitHub
+  Actions workflow** — scheduling is a later Owner decision.
+- **Out-of-order convergence proven without changing Phase 2 at all**: a test drives both
+  `processAirbnbSyncMessage` and the EXISTING `reconcileGuestStaysFromExternalEvents`
+  (`src/lib/guest-stay-sync.ts`, unchanged) against the same in-memory store for both
+  orders (email-before-iCal, iCal-before-email), confirming convergence to one row through
+  the existing overlap-ambiguity-flag + admin-merge mechanism.
+- **Tests**: `airbnb-email.test.ts`, `airbnb-email-auth.test.ts`, `airbnb-email-match.test.ts`,
+  `airbnb-email-sync.test.ts`, `airbnb-email-imap.test.ts`, `sync-airbnb-emails-route.test.ts`
+  (new), plus an extension to `guest-stay-one-way-invariant.test.ts` covering the new
+  modules. `imapflow`'s `ImapFlow` class is mocked; `mailparser` runs for real against a
+  synthetic raw message so header parsing is exercised honestly. Every fixture across every
+  new file is synthetic ("Guest A"/`HM00000001`-style placeholders) — no real guest data
+  anywhere in this phase's code, tests, or docs.
+- Lint/typecheck/`vitest run` clean (369 files / 7,011 tests, 369 new since Phase 4).
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data, DEC-047) already
+  covers this phase's behavior; no further privacy-policy change was needed.
+
+---
+
 ## 2026-12-26 — TEMPORARY December 2026 Airbnb GuestStay backfill route removed (DEC-048) (chore/remove-temp-dec-2026-guest-stay-backfill)
 
 Area: Website (UGSR)

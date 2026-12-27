@@ -3,7 +3,10 @@ import { NextRequest } from "next/server";
 
 interface LogParams {
   actor: string;
-  actorRole: "admin" | "manager" | "guest";
+  // "system" (UGSR Phase 5/P06, DEC-049) is for automated, non-admin-initiated writes —
+  // e.g. the Airbnb email enrichment cron — the same minimal extension pattern "guest"
+  // already used for non-admin actors.
+  actorRole: "admin" | "manager" | "guest" | "system";
   actorId?: number;
   action: string;
   module: "properties" | "bookings" | "messages" | "testimonials" | "promo_codes" | "users" | "booking_flow" | "logs" | "guestStays";

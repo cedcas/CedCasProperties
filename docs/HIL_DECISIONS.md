@@ -2780,3 +2780,249 @@ projection (UGSR §12 item 7/Phase 1 gap-filling).
   same precedent as the `fix-b34-speed`/`fix-drive-times`/`fix-listing-presentation` route
   removals. The description above is kept as the historical record of what the route did.
   `guest-stay-one-way-invariant.test.ts` is unmodified and still passes.
+
+## DEC-049 — Unified Guest Stay Registry (UGSR) Phase 5 (P06): Airbnb reservation-email enrichment — read-only IMAP, authenticity rules, precedence/ordering, fail-closed cron auth
+
+Date: 2026-12-26
+Status: Active. Built on `feat/ugsr-phase-5-email-enrichment` (from `origin/dev` at `7b7ac61`,
+after Phase 4/P05 and the `/privacy` Airbnb-sync disclosure merged). PR not yet opened. New
+migration (additive) — see Implications. Not applied to any database.
+Area: Website (data model / integrations / security)
+
+### Decision
+
+Per the Owner-approved planning specification
+(`docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §8, §11, all 14 §12 decisions accepted
+2026-12-26) and the Owner's Dec 26, 2026 7:18 PM CT authorization to start Phase 5 immediately
+("Start it right away"), this PR implements Phase 5/P06 — automated enrichment of the
+registry from real Airbnb reservation-notification emails, now that the spec's §8.1 "no
+Airbnb notification email of any kind exists in this repo" blocker is cleared by Owner-
+observed real confirmation/alteration/cancellation/reminder emails.
+
+- **Initial mailbox, env-configurable switch to a dedicated forwarding mailbox later.** The
+  cron connects read-only to Cedric's Titan mailbox, folder `INBOX/Airbnb/Reservation`
+  today. Every connection parameter is a Vercel env var — host, port, user, password,
+  folder, mode (`direct`/`forwarded`), and the forwarded-mode allowlist — so switching to a
+  dedicated forwarding mailbox later is an env-var change with zero code changes:
+  `AIRBNB_SYNC_IMAP_HOST`, `AIRBNB_SYNC_IMAP_PORT` (default 993), `AIRBNB_SYNC_IMAP_USER`,
+  `AIRBNB_SYNC_IMAP_PASSWORD`, `AIRBNB_SYNC_IMAP_FOLDER` (default
+  `INBOX/Airbnb/Reservation`), `AIRBNB_SYNC_MODE` (`direct` default | `forwarded`),
+  `AIRBNB_SYNC_ALLOWED_FORWARDERS` (comma-separated, forwarded mode only),
+  `AIRBNB_SYNC_LOOKBACK_DAYS` (default 30), `AIRBNB_SYNC_MAX_MESSAGES` (default 50).
+  Deliberately NOT the existing guest-reply poller's `IMAP_*` names, so the two pollers can
+  point at two different mailboxes at once (`src/lib/airbnb-email-imap.ts`).
+- **Read-only IMAP, always.** The mailbox is opened with `getMailboxLock(folder, { readOnly:
+  true })` (IMAP `EXAMINE`, never `SELECT`), and every fetch uses `imapflow`'s `source: true`
+  (`BODY.PEEK[]` semantics) — seen/unseen flags are never altered, nothing is moved, deleted,
+  or sent. The connection is always closed in `finally`, success or failure.
+- **Fail-closed cron auth — a deliberate, documented difference from every other cron route
+  in this repo.** Every existing `src/app/api/cron/*/route.ts` skips its `CRON_SECRET` check
+  entirely when the env var is unset (so an admin session can substitute). This endpoint
+  reads a real mailbox, so an unset `CRON_SECRET` is `401 Unauthorized`, never a skipped
+  check — `GET /api/cron/sync-airbnb-emails` (`src/app/api/cron/sync-airbnb-emails/route.ts`).
+  **Not wired into `vercel.json`'s `crons` or a GitHub Actions workflow by this PR** —
+  scheduling is enabled later by the Owner; recommended cadence is every 15 minutes, the same
+  as `sync-external-calendars`/`poll-email-replies`.
+- **Authenticity, two modes, never trusting `From:` alone** (`src/lib/airbnb-email-auth.ts`),
+  mirroring the existing inbound-SMS defense-in-depth posture (shared secret + Twilio
+  signature):
+  - `direct`: sender domain must be airbnb.com (or a subdomain), and aggregated
+    `Authentication-Results` must show DMARC pass ALIGNED to `header.from=airbnb.com`, plus
+    DKIM pass; SPF passes via an `spf=` clause if present, else a passing `Received-SPF:`
+    line (Titan's real observed shape often omits `spf=` from `Authentication-Results` but
+    always carries `Received-SPF:`). If any `DKIM-Signature d=` domain was captured, at
+    least one must be airbnb-related, as a defense-in-depth cross-check.
+  - `forwarded`: the forwarding sender (`From:`/`Return-Path` of the forwarding hop) must be
+    in `AIRBNB_SYNC_ALLOWED_FORWARDERS` — an empty allowlist trusts nothing, by design — and
+    the SAME DMARC/DKIM/SPF pass checks apply to the forwarding hop, WITHOUT requiring DMARC
+    alignment to airbnb.com (the visible `From:`/DKIM by forwarding time legitimately belongs
+    to the forwarder). Where the original Airbnb sender survived forwarding (an attached
+    `message/rfc822` or inline block), it must be airbnb.com if present at all; its absence
+    is not itself a failure, since forwarding infrastructure may strip it and the forwarder's
+    own authenticated identity is the real trust boundary in this mode.
+  - **Documented simplification:** results are aggregated across ALL `Authentication-Results`
+    headers present (the spec explicitly permits this for Titan's real observed split-header
+    shape — one header carrying only `dmarc=`, another only `dkim=`), rather than restricting
+    to a known "topmost/authserv-id" allowlist, which would need knowing the receiving MTA's
+    identity ahead of time. Any explicit `fail`/`softfail`/`none` found in ANY header for
+    dmarc/dkim fails the whole message, so aggregating only ever makes the check stricter,
+    except for the narrow theoretical case of a forged pass clause with no real
+    Authentication-Results from the receiving server at all (already an anomalous state) —
+    flagged as a future hardening item if the receiving MTA ever changes.
+  - Anything failing authenticity (or an unauthorized forwarder, or an empty allowlist) is
+    classified `untrusted_source`, recorded in `ProcessedAirbnbEmail`, and NEVER creates or
+    modifies a `GuestStay`.
+- **Classifier/extractor** (`src/lib/airbnb-email.ts`): `new_reservation | modification |
+  cancellation | reminder | unknown` against the real observed subject/body templates
+  (confirmation, alteration applied, alteration REQUESTED — never applied, declined,
+  cancellation, reminder, pending request). Invisible/zero-width characters and
+  `%opentrack%` are stripped before any matching. Listing titles map to the 5 HIL slugs by
+  case-insensitive keyword matching on distinctive fragments, returning `null` (never a
+  guess) when ambiguous or unrecognized. Guest count excludes infants. A yearless date
+  (reminder bodies often omit it) is resolved to whichever of the email's year ± 1 lands
+  closest in absolute time to the email's own send date — correctly handles both the common
+  case (a reminder shortly before an imminent stay) and a December/January year-boundary
+  wrap in either direction. Reuses `extractAirbnbReservationCode()` (Phase 2/P03,
+  `src/lib/guest-stay.ts`) for URL-based code extraction rather than duplicating the regex.
+  Never extracts a phone number, email address, PIN, or payment amount — those fields do not
+  exist on the extraction's output type.
+- **Matcher, precedence, ordering** (`src/lib/airbnb-email-match.ts`): by
+  `externalReservationCode` first (case-insensitive via the table's own `_ci` collation,
+  trimmed; merged-away rows ignored); else by `(propertyId, checkInDate, checkOutDate)`
+  among unlinked, code-less `sourceChannel: "airbnb"` rows — never a row that already stores
+  a different non-empty code. More than one candidate (including a code matching both an
+  unlinked email row and a linked iCal row at once) is `ambiguous` → every matched candidate
+  is flagged `needs_review`, and NEITHER is written to — never auto-merged. A field whose
+  `fieldProvenance` entry has `verified: true` is never overwritten (reusing the exact Phase
+  1/2 precedence mechanism); for an iCal-linked row, email-reported dates that disagree with
+  the calendar event's dates are never applied — `needs_review` is flagged instead, since
+  iCal owns dates for that row. **Ordering**: the cron processes fetched messages oldest-
+  first by email Date (primary mechanism); as defense-in-depth against an older email
+  arriving in a LATER run after a newer one was already applied, each enriched `GuestStay`
+  carries an untyped `__airbnbEmail: { lastMessageDate }` sidecar INSIDE the existing
+  `fieldProvenance` JSON blob (chosen over a new column — `parseFieldProvenance`/
+  `serializeFieldProvenance`, Phase 1/P02, round-trip unknown keys unchanged, so this needed
+  no schema/type change to `guest-stay.ts`). An email older than the stored watermark is a
+  no-op on fields (cancellation is exempt — it's a one-way terminal state, applied
+  unconditionally except for an admin `reservationStatus` lock).
+- **Out-of-order convergence, without changing Phase 2's iCal behavior at all.** Email-before-
+  iCal: the email creates an unlinked `sourceChannel: "airbnb"` row exactly as Phase 1/2's own
+  conventions already expect; when iCal later syncs the same reservation, the EXISTING Phase
+  2 overlap-ambiguity check (`reconcileGuestStaysFromExternalEvents`,
+  `src/lib/guest-stay-sync.ts`, unchanged by this PR) already flags the new linked row
+  `needs_review` for the overlap, converging through the EXISTING admin-merge action
+  (`planMergeGuestStay`, Phase 3/P04) — never two permanently separate unflagged rows. iCal-
+  before-email: the email matches the already-linked row by its iCal-captured reservation
+  code and enriches it in place — a single row throughout, the simpler and more common case.
+  Both directions are covered by a test that drives `processAirbnbSyncMessage` and
+  `reconcileGuestStaysFromExternalEvents` against the same in-memory store.
+- **Dedupe/audit** (`src/lib/airbnb-email-sync.ts`): one `ProcessedAirbnbEmail` row per
+  Message-ID (sans angle brackets), or a sha256-derived synthetic id when the header is
+  missing (hashed from subject/date/from — never the body). Every create/enrich/cancel/
+  ambiguous-flag write logs one `AdminLog` entry (`actorRole: "system"`, `module:
+  "guestStays"`, internal ids only — no guest names/codes/phones in the log string or
+  metadata).
+- **Migration — one deliberate deviation from the spec's own model sketch.** The spec's §3.2
+  sketch writes `messageId String @unique @db.VarChar(998)`. A full-length `UNIQUE INDEX`
+  over 998 utf8mb4 characters (3,992 bytes) exceeds InnoDB's 3,072-byte key-length cap — the
+  exact gotcha the migration runbook's review checklist already calls out for
+  `GuestMessage.messageId`. `@@unique([messageId(length: 768)])` keeps the column's full
+  `VARCHAR(998)` width (RFC 5322's own bound) while indexing only a 768-character prefix;
+  real Message-IDs are nowhere near that long, so true duplicate rejection is unaffected.
+  `outcome String @default("recorded")` is an additive column beyond the spec's sketch
+  (small, nullable-with-default, justified): it lets the cron response and a future admin
+  audit view distinguish created/enriched/cancelled/ignored/untrusted/unknown_listing/
+  no_match/ambiguous/status_locked without re-parsing `rawExtract`. `rawExtract` stores ONLY
+  sanitized structured fields (classification, property slug, HM code, guest first/last
+  name, guest count, dates, auth verdict, outcome) — never phone numbers, PINs, email
+  addresses, or raw email bodies, enforced by a dedicated test.
+
+### Reason
+
+The spec's §8.1 blocker ("no Airbnb notification email of any kind exists in this repo") and
+§10's stated Phase 5 prerequisite (real confirmation/modification/cancellation/reminder
+emails, plus a dedicated forwarding mailbox) are both addressed by the Owner's Dec 26, 2026
+decisions: start on the existing Titan folder read-only today, switch to a dedicated
+forwarding mailbox later via env vars alone. Everything else in this decision follows directly
+from the spec's §8/§9/§11 requirements and the precedent already set by Phase 1/2's
+provenance/precedence/one-way-invariant mechanisms, reused rather than re-invented.
+
+### Implications
+
+- New migration `prisma/migrations/20261226150000_add_processed_airbnb_email/` (additive
+  only — one new table, no existing table touched) is **not applied to any database by this
+  PR** — per DEC-026, an operator must apply it to dev before the merge-to-`dev` build passes
+  the release gate, and the Owner must approve + apply it to production before any future
+  `dev`→`main` release.
+- No admin UI ships in this PR for reviewing `ProcessedAirbnbEmail` rows directly — an admin
+  sees the effects (new/enriched/cancelled/`needs_review` `GuestStay` rows) through the
+  existing Phase 3/P04 `/admin/guest-stays` screens, exactly as intended by the spec's
+  "manual enrichment remains the permanent fallback" principle.
+- The cron is not scheduled by this PR. Until the Owner wires it into `vercel.json`/a GitHub
+  Actions workflow (or an external scheduler), Airbnb email enrichment only happens if
+  someone calls the route manually (e.g. via `curl` with the `CRON_SECRET`).
+- §12 item 4 (privacy-policy disclosure of Airbnb-sourced guest data, DEC-047) already covers
+  this phase's behavior — the disclosure's own wording ("any guest contact or arrival details
+  provided for the stay") was written to match what UGSR actually does, which this phase
+  extends from manual-only to also-automated enrichment; no further privacy-policy change is
+  required by this PR.
+- Owner-block/cancelled-event real-sample verification gaps noted in Phase 2 (DEC-045
+  addendum) are unrelated to this phase and remain open.
+
+### Implementation note (2026-12-26 review-fix pass — addendum)
+
+A code review of the initial implementation (same branch, before merge) found 10 defects,
+all fixed in the same branch before any merge — several change behavior described above:
+
+- **Authenticity (`src/lib/airbnb-email-auth.ts`) — "topmost" is no longer a documented
+  simplification, it's the actual rule.** The "aggregate across ALL Authentication-Results
+  headers" paragraph above is superseded: only the topmost CONTIGUOUS run of header values
+  sharing the first header's authserv-id (the token before the first `;`) is ever consulted —
+  Titan's real split pair (shared authserv-id, e.g. `mx.flockmail.com`) is still aggregated
+  together, but a header further down under a DIFFERENT authserv-id is never consulted, even
+  to claim a pass. The same topmost rule applies to `Received-SPF`: only the first header
+  value is used when more than one is present.
+- **Forwarded-mode forwarder check is now genuinely either/or.** §8.3 says to check the
+  forwarder's From *and/or* Return-Path; the initial build checked Return-Path only as a
+  fallback when From had no usable address at all. It now accepts the message when EITHER
+  address is on `AIRBNB_SYNC_ALLOWED_FORWARDERS` (the hop's own DMARC/DKIM/SPF pass is still
+  required regardless of which one matched). An empty allowlist still trusts nothing.
+- **Date-fallback matching (`src/lib/airbnb-email-sync.ts`) is now exact-dates-only and
+  considers iCal-linked rows too.** The initial build used `rangesOverlap` and only looked at
+  unlinked rows. It now requires `checkInDate`/`checkOutDate` to equal the email's dates
+  exactly (UTC midnight), and considers every non-merged, non-cancelled `sourceChannel:
+  "airbnb"` row on the property — unlinked OR already iCal-linked — filtered down to codeless
+  ones for the actual match (an iCal-before-email row whose DESCRIPTION carried no code still
+  gets enriched by its email this way). New **conflicting-code guard**: if the email's code
+  matches nothing, and exactly one same-property/exact-date row stores a DIFFERENT non-empty
+  code, nothing is created or enriched — a new `code_conflict` plan action flags that one row
+  `needs_review` instead, since creating a new row there would duplicate it under a second
+  code.
+- **`flagAmbiguousCandidates` now skips cancelled and admin-locked rows, and never replaces
+  an existing ambiguity one-way-door reason with a different one.** The initial build could
+  flip a `cancelled` row back to `needs_review`, or overwrite an admin's explicit resolve/
+  merge lock (`fieldProvenance.reservationStatus.verified === true`), when it was swept up as
+  an ambiguous candidate. It also could silently replace a prior `isAmbiguityNeedsReviewReason`
+  reason (Phase 2's one-way door) with this run's different reason.
+- **Verified-field conflicts are now recorded for review (§4), not silently dropped.** The
+  initial build's `continue`-and-skip on a verified field just dropped a conflicting email
+  value with no trace. It now flags the stay `needs_review` with a reason naming the
+  conflicting field(s) (contact fields, the reservation code, or dates) whenever an email
+  value actually disagrees with a verified one — unless the row is `cancelled` or
+  admin-locked, in which case the verified value is kept and nothing is flagged (there's
+  nothing left for an admin to resolve).
+- **`dataCompletenessStatus` on enrich no longer ignores phone/email already on file.** The
+  planner hardcoded `guestPhone: null, guestEmail: null` when recomputing completeness during
+  an enrich, which could DOWNGRADE a row that already had a phone/email on file (e.g. added by
+  HIL staff after the Airbnb stay was created). The candidate select now loads
+  `guestPhone`/`guestEmail` and passes the stored values through unchanged (never written,
+  never logged) into the completeness computation.
+- **Malformed `fieldProvenance` JSON no longer crashes a run.** The matcher's raw-provenance
+  read (needed for the `__airbnbEmail` ordering sidecar) used a bare `JSON.parse` on a
+  DB-stored string; a new `safeParseProvenanceRaw` helper makes it behave like
+  `guest-stay.ts`'s own `parseFieldProvenance` — unreadable JSON is treated as `{}`.
+- **Alteration-applied ("modification") emails no longer lose the listing.** These emails
+  carry the listing title on its own line but have none of the "Entire home/apt" anchor the
+  extractor relied on. When that anchor is absent AND the email classifies as `modification`,
+  a new `findListingSlugByScanningLines` fallback scans every body line through the existing
+  `mapListingTitleToPropertySlug`, using the result only when exactly one distinct slug
+  matched — never a guess. Scoped to `modification` only (not cancellation/other), since a
+  cancellation body's free-text guest sentence must never be scanned for a listing match, and
+  confirmation/reminder bodies always carry the anchor already.
+- **Cron error responses no longer leak detail.** `GET /api/cron/sync-airbnb-emails`'s 500
+  path returned `err.message` verbatim, which for an IMAP/DB connection failure can carry
+  host/user/credential text. It now returns `{ error: "sync_failed" }` and logs only the
+  error's `name` (and `code`, if the thrown value has a string one) server-side — never the
+  message.
+- Batch-cap/ordering (item 11 of the review) was checked and found correct as built: the cap
+  counts only not-yet-processed messages, and processing is oldest-first by email Date. No
+  change needed.
+
+No schema change in this pass (the additive migration from the initial build is unchanged),
+and the fail-closed cron auth, read-only IMAP, dedupe, audit-logging, and out-of-order
+`__airbnbEmail` watermark mechanisms described above are all unchanged.
+
+### Supersedes
+
+None — net new. Builds on DEC-045 (Phase 1/2), the Phase 3 addendum, and DEC-046 (Phase 4)
+without changing any of their decided behavior.

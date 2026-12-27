@@ -575,6 +575,38 @@ model ApiAccessLog {
   @@index([createdAt])
 }
 
+// ─── Airbnb email enrichment (UGSR Phase 5/P06, Dec 2026) ──────────────────
+// Dedupe/audit record for one polled Airbnb reservation-notification email. Mirrors
+// GuestMessage.messageId's uniqueness precedent. See DEC-049 and
+// docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md §8/§11.
+//
+// Deliberate deviation from the spec's literal `messageId String @unique @db.VarChar(998)`:
+// a full-length UNIQUE INDEX over 998 utf8mb4 characters (3992 bytes) exceeds InnoDB's
+// 3072-byte key-length cap, exactly the gotcha the migration runbook's review checklist
+// calls out ("this is what GuestMessage.messageId did"). `@@unique([messageId(length: 768)])`
+// below keeps the column's full VARCHAR(998) width (RFC 5322 Message-ID's own bound) while
+// indexing only a 768-character prefix — real Message-IDs are nowhere near that long, so
+// this enforces true duplicate rejection in practice with no behavior change.
+//
+// `outcome` is an additive column beyond the spec's sketch (small, nullable-with-default,
+// justified): it lets the cron response and a future admin audit view distinguish
+// created/enriched/cancelled/needs_review/ignored/untrusted without re-parsing `rawExtract`.
+// `rawExtract` stores ONLY sanitized structured fields (classification, property slug, HM
+// code, guest first/last name, guest count, dates, auth verdict, outcome) — NEVER phone
+// numbers, PINs, email addresses, or raw email bodies (§9.2, enforced by
+// src/lib/airbnb-email.ts's `buildRawExtract`).
+model ProcessedAirbnbEmail {
+  id                 Int      @id @default(autoincrement())
+  messageId          String   @db.VarChar(998) // RFC 5322 Message-ID (sans angle brackets); synthetic sha256-derived id if the header is missing
+  classification     String // new_reservation | modification | cancellation | reminder | unknown | untrusted_source
+  outcome            String   @default("recorded") // recorded | created | enriched | cancelled | ignored | untrusted | unknown_listing | no_match | ambiguous | status_locked
+  matchedGuestStayId Int? // GuestStay.id; plain Int, no relation — same pattern as AvailabilityBlock.createdById
+  processedAt        DateTime @default(now())
+  rawExtract         String?  @db.Text // sanitized structured extraction only — see model comment
+
+  @@unique([messageId(length: 768)], map: "ProcessedAirbnbEmail_messageId_key")
+}
+
 model Testimonial {
   id         Int      @id @default(autoincrement())
   property   Property @relation(fields: [propertyId], references: [id])
