@@ -118,9 +118,12 @@ export async function GET(req: NextRequest) {
     console.log("[cron] sync-airbnb-emails:", counts);
     return NextResponse.json(counts);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error("[cron] sync-airbnb-emails failed:", message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    // Never log/return err.message: for an IMAP or DB connection failure it can carry
+    // host/user/credential details. Log only the error name and (string) code, if any.
+    const name = err instanceof Error ? err.name : "UnknownError";
+    const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : undefined;
+    console.error("[cron] sync-airbnb-emails failed:", { name, code });
+    return NextResponse.json({ error: "sync_failed" }, { status: 500 });
   }
 }
 

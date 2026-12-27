@@ -10,6 +10,7 @@ import {
   extractReservationCodeFromEmail,
   mapListingTitleToPropertySlug,
   extractListingTitleBeforeEntireHomeApt,
+  findListingSlugByScanningLines,
   extractGuestNameFromEmail,
   parseGuestCountLine,
   extractGuestCountFromBody,
@@ -166,6 +167,22 @@ describe("extractListingTitleBeforeEntireHomeApt", () => {
   });
 });
 
+describe("findListingSlugByScanningLines (item 7 fallback)", () => {
+  it("finds the one line that maps to a known listing", () => {
+    const body = ["GUEST A AGREED TO CHANGE THEIR RESERVATION", "Cozy 1BR Haven | Pool & Netflix", "", CODE_URL].join("\n");
+    expect(findListingSlugByScanningLines(body)).toBe("cozy-1-bedroom");
+  });
+
+  it("returns null when no line matches", () => {
+    expect(findListingSlugByScanningLines("nothing listing-shaped here")).toBeNull();
+  });
+
+  it("returns null (never guesses) when two different lines match two different listings", () => {
+    const body = ["Spacious 2BR Getaway | Family Friendly", "Mickey in Lipa - Family House (Sleeps 11)"].join("\n");
+    expect(findListingSlugByScanningLines(body)).toBeNull();
+  });
+});
+
 describe("extractGuestNameFromEmail", () => {
   it("extracts from a confirmation subject", () => {
     expect(extractGuestNameFromEmail("Reservation confirmed - Guest A arrives Mon Dec 28", "")).toEqual({
@@ -315,6 +332,33 @@ describe("extractAirbnbEmailFields — full templates", () => {
     expect(fields.checkInDate).toBeNull();
     expect(fields.checkOutDate).toBeNull();
     expect(fields.guestCount).toBeNull();
+  });
+
+  it("modification applied: recovers the listing by scanning body lines when there's no 'Entire home/apt' anchor (item 7)", () => {
+    const subject = "Reservation updated";
+    const body = ["GUEST A AGREED TO CHANGE THEIR RESERVATION", "Spacious 2BR Getaway | Family Friendly", "", CODE_URL].join("\n");
+    const fields = extractAirbnbEmailFields("modification", subject, body, emailDate);
+    expect(fields.propertySlug).toBe("spacious-2-bedroom");
+  });
+
+  it("modification applied: never guesses when the body scan matches more than one distinct listing", () => {
+    const subject = "Your reservation change was accepted";
+    const body = [
+      "GUEST A AGREED TO CHANGE THEIR RESERVATION",
+      "Spacious 2BR Getaway | Family Friendly",
+      "Mickey in Lipa - Family Staycation (Sleeps 7)",
+      "",
+      CODE_URL,
+    ].join("\n");
+    const fields = extractAirbnbEmailFields("modification", subject, body, emailDate);
+    expect(fields.propertySlug).toBeNull();
+  });
+
+  it("modification applied: null when nothing in the body scan maps to a known listing", () => {
+    const subject = "Reservation updated";
+    const body = ["GUEST A AGREED TO CHANGE THEIR RESERVATION", "", CODE_URL].join("\n");
+    const fields = extractAirbnbEmailFields("modification", subject, body, emailDate);
+    expect(fields.propertySlug).toBeNull();
   });
 
   it("cancellation: code, dates, no guest-identity requirement for matching", () => {

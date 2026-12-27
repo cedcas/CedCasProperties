@@ -34,6 +34,8 @@ function candidate(overrides: Partial<AirbnbEmailCandidateRow> = {}): AirbnbEmai
     externalReservationCode: "HM00000001",
     guestFirstName: null,
     guestLastName: null,
+    guestPhone: null,
+    guestEmail: null,
     guestCount: null,
     fieldProvenance: null,
     ...overrides,
@@ -123,6 +125,59 @@ describe("planAirbnbEmailGuestStayAction — ambiguity", () => {
       now: NOW,
     });
     expect(plan.action).toBe("ambiguous");
+  });
+
+  it("date-fallback matching can include an iCal-linked codeless candidate (item 2) and still enrich it", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields({ reservationCode: null }),
+      propertyId: 10,
+      candidatesByCode: [],
+      candidatesByPropertyAndDates: [
+        candidate({ id: 1, externalReservationCode: null, externalCalendarEventId: 55, guestFirstName: null, guestLastName: null, guestCount: null }),
+      ],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      expect(plan.guestStayId).toBe(1);
+      expect(plan.payload.guestFirstName).toBe("Guest");
+    }
+  });
+});
+
+describe("planAirbnbEmailGuestStayAction — conflicting-code guard (item 2)", () => {
+  it("a code that matches nothing, with exactly one same-property/exact-date row storing a DIFFERENT code, is flagged — never creates a duplicate", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields({ reservationCode: "HM00000001" }),
+      propertyId: 10,
+      candidatesByCode: [], // the email's code matched nothing
+      candidatesByPropertyAndDates: [], // the one exact-date row isn't codeless, so excluded here
+      conflictingCodeCandidateId: 42,
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan).toEqual({
+      action: "code_conflict",
+      candidateId: 42,
+      reason: expect.stringMatching(/different reservation code/i),
+    });
+  });
+
+  it("without a conflicting candidate, an empty match set still creates normally", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields(),
+      propertyId: 10,
+      candidatesByCode: [],
+      candidatesByPropertyAndDates: [],
+      conflictingCodeCandidateId: null,
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("create");
   });
 });
 
@@ -272,19 +327,20 @@ describe("planAirbnbEmailGuestStayAction — enrichment of an existing stay", ()
       emailMessageDate: NOW,
       now: NOW,
     });
-    // Only guestCount is free to change (not locked) — contact names stay untouched.
+    // Only guestCount is free to change (not locked) — contact names stay untouched, but the
+    // conflicting verified names are flagged for review (§4 review fix).
+    expect(plan.action).toBe("update");
     if (plan.action === "update") {
       expect(plan.payload.guestFirstName).toBeUndefined();
       expect(plan.payload.guestLastName).toBeUndefined();
-    } else {
-      // If guestCount also happened to already match, this would legitimately be "none" —
-      // but our fixture's guestCount (2) differs from the candidate's (null), so it must
-      // be "update".
-      expect(plan.action).toBe("update");
+      expect(plan.payload.reservationStatus).toBe("needs_review");
+      expect(plan.payload.needsReviewReason).toMatch(/conflicts with a manually-verified field/i);
+      expect(plan.payload.needsReviewReason).toMatch(/guestFirstName/);
+      expect(plan.payload.needsReviewReason).toMatch(/guestLastName/);
     }
   });
 
-  it("enrich → verify a field → re-run with a conflicting email value → verified field unchanged (acceptance criterion)", () => {
+  it("enrich → verify a field → re-run with a conflicting email value → verified field unchanged, and now needs_review (acceptance criterion, §4)", () => {
     const afterFirstEnrich = candidate({
       id: 7,
       guestFirstName: "Guest",
@@ -307,10 +363,84 @@ describe("planAirbnbEmailGuestStayAction — enrichment of an existing stay", ()
     if (plan.action === "update") {
       expect(plan.payload.guestFirstName).toBeUndefined(); // verified — untouched
       expect(plan.payload.guestCount).toBe(3); // unverified field still updates
+      expect(plan.payload.reservationStatus).toBe("needs_review");
+      expect(plan.payload.needsReviewReason).toMatch(/conflicts with a manually-verified field/i);
     }
   });
 
-  it("never overwrites a verified reservation code, and never clears a stored code with null", () => {
+  it("a verified field's conflict is never flagged when the stay is admin-locked (reservationStatus verified)", () => {
+    const locked = candidate({
+      id: 7,
+      guestFirstName: "Verified",
+      reservationStatus: "confirmed",
+      fieldProvenance: JSON.stringify({
+        guestFirstName: { source: "manual", verified: true },
+        reservationStatus: { source: "manual", verified: true, resolvedStatus: "confirmed" },
+      }),
+    });
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "reminder",
+      fields: fields({ guestFirstName: "Conflicting", guestLastName: null, checkInDate: null, checkOutDate: null, guestCount: 9 }),
+      propertyId: 10,
+      candidatesByCode: [locked],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      expect(plan.payload.guestFirstName).toBeUndefined(); // kept
+      expect(plan.payload.guestCount).toBe(9); // unrelated unverified field still updates
+      expect(plan.payload.reservationStatus).toBeUndefined(); // never flagged — admin-locked
+      expect(plan.payload.needsReviewReason).toBeUndefined();
+    }
+  });
+
+  it("a verified field's conflict is never flagged on a cancelled row", () => {
+    const cancelled = candidate({
+      id: 7,
+      guestFirstName: "Verified",
+      reservationStatus: "cancelled",
+      fieldProvenance: JSON.stringify({ guestFirstName: { source: "manual", verified: true } }),
+    });
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "reminder",
+      fields: fields({ guestFirstName: "Conflicting", guestLastName: null, checkInDate: null, checkOutDate: null, guestCount: 9 }),
+      propertyId: 10,
+      candidatesByCode: [cancelled],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      expect(plan.payload.guestFirstName).toBeUndefined();
+      expect(plan.payload.reservationStatus).toBeUndefined();
+      expect(plan.payload.needsReviewReason).toBeUndefined();
+    }
+  });
+
+  it("never clears a stored, verified reservation code when the email simply has none", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "modification",
+      fields: fields({ reservationCode: null, checkInDate: null, checkOutDate: null, guestCount: null, guestFirstName: null, guestLastName: null }),
+      propertyId: 10,
+      candidatesByCode: [
+        candidate({
+          id: 7,
+          externalReservationCode: "HM00000001",
+          fieldProvenance: JSON.stringify({ externalReservationCode: { source: "manual", verified: true } }),
+        }),
+      ],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    // Nothing else changed and the code is locked — this is a true no-op.
+    expect(plan).toEqual({ action: "none", guestStayId: 7 });
+  });
+
+  it("a conflicting value against a verified reservation code is flagged needs_review, code unchanged (§4)", () => {
     const plan = planAirbnbEmailGuestStayAction({
       classification: "modification",
       fields: fields({ reservationCode: "HM99999999", checkInDate: null, checkOutDate: null, guestCount: null, guestFirstName: null, guestLastName: null }),
@@ -326,8 +456,13 @@ describe("planAirbnbEmailGuestStayAction — enrichment of an existing stay", ()
       emailMessageDate: NOW,
       now: NOW,
     });
-    // Nothing else changed and the code is locked — this is a true no-op.
-    expect(plan).toEqual({ action: "none", guestStayId: 7 });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      expect(plan.payload.externalReservationCode).toBeUndefined(); // verified — untouched
+      expect(plan.payload.reservationStatus).toBe("needs_review");
+      expect(plan.payload.needsReviewReason).toMatch(/conflicts with a manually-verified field/i);
+      expect(plan.payload.needsReviewReason).toMatch(/externalReservationCode/);
+    }
   });
 
   it("does not overwrite dates on an iCal-linked row when the email's dates disagree — flags needs_review instead", () => {
@@ -422,5 +557,49 @@ describe("planAirbnbEmailGuestStayAction — enrichment of an existing stay", ()
       now: NOW,
     });
     expect(plan).toEqual({ action: "none", guestStayId: 7 });
+  });
+
+  it("dataCompletenessStatus reflects the row's already-stored phone/email, not a hardcoded null (item 5)", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields(),
+      propertyId: 10,
+      candidatesByCode: [
+        candidate({
+          id: 7,
+          guestFirstName: null,
+          guestLastName: null,
+          guestCount: null,
+          guestPhone: "0917-synthetic-0000",
+          guestEmail: "synthetic-guest@example.test",
+        }),
+      ],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      // Name + count now come from the email; phone + email were already on file — all 5
+      // contact fields present means "complete", which would be impossible if phone/email
+      // were treated as null.
+      expect(plan.payload.dataCompletenessStatus).toBe("complete");
+    }
+  });
+
+  it("malformed fieldProvenance JSON never crashes the planner — treated as no provenance (item 6)", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields(),
+      propertyId: 10,
+      candidatesByCode: [candidate({ id: 7, fieldProvenance: "{not valid json", guestFirstName: null, guestLastName: null, guestCount: null })],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      expect(plan.payload.guestFirstName).toBe("Guest");
+    }
   });
 });

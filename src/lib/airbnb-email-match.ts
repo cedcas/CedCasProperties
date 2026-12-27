@@ -40,6 +40,19 @@ function readAirbnbEmailMeta(raw: Record<string, unknown>): AirbnbEmailProvenanc
   return meta && typeof meta === "object" ? (meta as AirbnbEmailProvenanceMeta) : {};
 }
 
+/** Never throws on malformed/missing JSON — same contract as guest-stay.ts's
+ *  parseFieldProvenance, needed here too because this raw form keeps the `__airbnbEmail`
+ *  sidecar key that the typed FieldProvenanceMap round-trip does not surface. */
+function safeParseProvenanceRaw(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 // ── Candidate rows (loaded by the DB layer, shaped here) ───────────────────
 
 export interface AirbnbEmailCandidateRow {
@@ -55,6 +68,8 @@ export interface AirbnbEmailCandidateRow {
   externalReservationCode: string | null;
   guestFirstName: string | null;
   guestLastName: string | null;
+  guestPhone: string | null;
+  guestEmail: string | null;
   guestCount: number | null;
   fieldProvenance: string | null;
 }
@@ -96,6 +111,7 @@ export type AirbnbEmailPlan =
   | { action: "unknown_listing" }
   | { action: "no_match" }
   | { action: "ambiguous"; candidateIds: number[]; reason: string }
+  | { action: "code_conflict"; candidateId: number; reason: string }
   | { action: "status_locked"; guestStayId: number }
   | { action: "none"; guestStayId: number }
   | { action: "create"; payload: GuestStayCreateFromEmailPayload }
@@ -109,18 +125,28 @@ export interface AirbnbEmailPlanInput {
   propertyId: number | null;
   /** Non-merged-away rows whose stored externalReservationCode matches the email's code. */
   candidatesByCode: AirbnbEmailCandidateRow[];
-  /** Unlinked, code-less `sourceChannel:"airbnb"` rows on `propertyId` overlapping the
-   *  email's dates — the date-fallback strategy, only consulted when candidatesByCode is
-   *  empty (spec: "Else match ... only when the stored code is null/blank"). */
+  /** `sourceChannel:"airbnb"` rows on `propertyId` (unlinked or iCal-linked, never
+   *  merged-away) whose checkInDate/checkOutDate EXACTLY equal the email's dates and whose
+   *  stored externalReservationCode is null/blank — the date-fallback strategy, only
+   *  consulted when candidatesByCode is empty (spec: "Else match ... only when the stored
+   *  code is null/blank"). */
   candidatesByPropertyAndDates: AirbnbEmailCandidateRow[];
+  /** Set by the DB layer when the email carries a code that matched nothing, and exactly one
+   *  same-property/exact-date Airbnb row already stores a DIFFERENT non-empty code (so it was
+   *  excluded from `candidatesByPropertyAndDates` above). Writing a new row in that situation
+   *  would create a duplicate — see the `code_conflict` plan action. */
+  conflictingCodeCandidateId?: number | null;
   emailMessageDate: Date;
   now: Date;
 }
 
 const AMBIGUOUS_REASON = "Possible duplicate: more than one existing stay matches this email";
+const CODE_CONFLICT_REASON =
+  "Possible duplicate: an existing Airbnb stay on this property for these exact dates stores a different reservation code";
 const MODIFICATION_PROVISIONAL_REASON =
   "Modification email received before a matching reservation was found on this listing";
 const ICAL_DATE_CONFLICT_REASON = "Email-reported dates disagree with the linked calendar event's dates";
+const VERIFIED_FIELD_CONFLICT_REASON = "Email-reported value conflicts with a manually-verified field";
 
 function isVerified(provenance: FieldProvenanceMap, field: string): boolean {
   return (provenance as Record<string, { verified?: boolean } | undefined>)[field]?.verified === true;
@@ -142,6 +168,14 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
 
   if (matched.length > 1) {
     return { action: "ambiguous", candidateIds: matched.map((c) => c.id), reason: AMBIGUOUS_REASON };
+  }
+
+  // §5.3-style conflicting-code guard: the email's code matched nothing, and exactly one
+  // same-property/exact-date Airbnb row already stores a DIFFERENT non-empty code. Writing a
+  // new row (or enriching some other row) here would duplicate that existing stay under a
+  // second code — flag for admin review instead, never write guest data.
+  if (matched.length === 0 && input.conflictingCodeCandidateId != null) {
+    return { action: "code_conflict", candidateId: input.conflictingCodeCandidateId, reason: CODE_CONFLICT_REASON };
   }
 
   if (classification === "cancellation") {
@@ -246,7 +280,9 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
   // Exactly one matched existing row — enrich it (never a second write path for the same
   // stay; never creates a duplicate).
   const candidate = matched[0];
-  const rawProvenance: Record<string, unknown> = JSON.parse(candidate.fieldProvenance ?? "{}");
+  // Malformed/non-JSON fieldProvenance must never crash a run — same contract as
+  // parseFieldProvenance below (review fix: this used to be a bare JSON.parse).
+  const rawProvenance = safeParseProvenanceRaw(candidate.fieldProvenance);
   const provenance = parseFieldProvenance(candidate.fieldProvenance);
   const meta = readAirbnbEmailMeta(rawProvenance);
 
@@ -255,10 +291,18 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
 
   const isIcalLinked = candidate.externalCalendarEventId !== null;
   const statusLocked = isVerified(provenance, "reservationStatus");
+  const isCancelled = candidate.reservationStatus === "cancelled";
+  // §4 review fix: a conflicting automated value against a verified field is recorded for
+  // review, UNLESS the stay's status is admin-locked or already cancelled — in either of
+  // those cases the verified value is kept and nothing is flagged (there is nothing further
+  // for an admin to resolve).
+  const skipConflictFlagging = statusLocked || isCancelled;
+  const conflictFields: string[] = [];
 
   let nextReservationStatus: string | undefined;
   let nextNeedsReviewReason: string | null | undefined;
   let applyDates = fields.checkInDate !== null && fields.checkOutDate !== null;
+  let icalDateConflict = false;
 
   if (applyDates && isIcalLinked && candidate.checkInDate && candidate.checkOutDate) {
     const disagrees =
@@ -266,14 +310,33 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
       toUtcMidnight(fields.checkOutDate as Date).getTime() !== toUtcMidnight(candidate.checkOutDate).getTime();
     if (disagrees) {
       applyDates = false;
+      icalDateConflict = true;
       if (!statusLocked && candidate.reservationStatus !== "needs_review") {
         nextReservationStatus = "needs_review";
         nextNeedsReviewReason = ICAL_DATE_CONFLICT_REASON;
       }
     }
   }
-  if (applyDates && isVerified(provenance, "checkInDate")) applyDates = false; // a manually-verified date is never overwritten
-  if (applyDates && isVerified(provenance, "checkOutDate")) applyDates = false;
+
+  // A manually-verified date is never overwritten; if the email disagrees with it, that's a
+  // verified-field conflict to flag (distinct from the iCal-ownership conflict above, which
+  // already produced its own reason and is never re-flagged here).
+  if (!icalDateConflict && applyDates) {
+    const checkInVerified = isVerified(provenance, "checkInDate");
+    const checkOutVerified = isVerified(provenance, "checkOutDate");
+    if (checkInVerified || checkOutVerified) {
+      applyDates = false;
+      if (candidate.checkInDate && candidate.checkOutDate) {
+        const emailInTime = toUtcMidnight(fields.checkInDate as Date).getTime();
+        const emailOutTime = toUtcMidnight(fields.checkOutDate as Date).getTime();
+        const curInTime = toUtcMidnight(candidate.checkInDate).getTime();
+        const curOutTime = toUtcMidnight(candidate.checkOutDate).getTime();
+        if ((checkInVerified && emailInTime !== curInTime) || (checkOutVerified && emailOutTime !== curOutTime)) {
+          conflictFields.push("dates");
+        }
+      }
+    }
+  }
 
   const nextContact: Record<string, string | number | null> = {};
   let contactChanged = false;
@@ -284,8 +347,13 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
   ];
   for (const [field, value] of contactFieldUpdates) {
     if (value === null) continue; // never clear a field the email simply didn't mention
-    if (isVerified(provenance, field)) continue; // never overwrite a manually-verified field
     const existingValue = field === "guestFirstName" ? candidate.guestFirstName : field === "guestLastName" ? candidate.guestLastName : candidate.guestCount;
+    if (isVerified(provenance, field)) {
+      // Never overwrite a manually-verified field — but a differing email value is a conflict
+      // worth flagging for review (§4), not silently dropped.
+      if (existingValue !== value) conflictFields.push(field);
+      continue;
+    }
     if (existingValue !== value) {
       nextContact[field] = value;
       contactChanged = true;
@@ -295,9 +363,18 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
 
   const codeVerified = isVerified(provenance, "externalReservationCode");
   let nextCode: string | undefined;
-  if (!codeVerified && fields.reservationCode && fields.reservationCode !== candidate.externalReservationCode) {
-    nextCode = fields.reservationCode;
-    provenance.externalReservationCode = { source: "airbnb_email", verified: false };
+  if (fields.reservationCode && fields.reservationCode !== candidate.externalReservationCode) {
+    if (codeVerified) {
+      conflictFields.push("externalReservationCode");
+    } else {
+      nextCode = fields.reservationCode;
+      provenance.externalReservationCode = { source: "airbnb_email", verified: false };
+    }
+  }
+
+  if (conflictFields.length > 0 && !skipConflictFlagging) {
+    nextReservationStatus = "needs_review";
+    nextNeedsReviewReason = `${VERIFIED_FIELD_CONFLICT_REASON}: ${conflictFields.join(", ")}`;
   }
 
   const nothingChanged =
@@ -324,8 +401,13 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
     dataCompletenessStatus: computeDataCompleteness({
       guestFirstName: effectiveFirstName,
       guestLastName: effectiveLastName,
-      guestPhone: null,
-      guestEmail: null,
+      // Review fix: these were hardcoded null, which could DOWNGRADE dataCompletenessStatus
+      // on a row that already had a phone/email on file (e.g. a HIL-collected contact added
+      // after the Airbnb stay was created). Phone/email are never read anywhere else in this
+      // module — never written, never logged — only passed through unchanged here so
+      // completeness reflects what's actually stored.
+      guestPhone: candidate.guestPhone,
+      guestEmail: candidate.guestEmail,
       guestCount: effectiveGuestCount,
       hasReservationCode: !!effectiveCode,
     }),

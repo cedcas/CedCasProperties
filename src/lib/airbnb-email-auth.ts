@@ -32,21 +32,18 @@
  *     infrastructure may strip it), since the forwarder's own authenticated identity is
  *     the actual trust boundary in this mode.
  *
- * ── Documented simplification: "topmost" Authentication-Results ──
+ * ── "Topmost" Authentication-Results (review fix — no longer a documented simplification) ──
  *
- * The spec asks to prefer only the Authentication-Results header(s) added by the actual
- * receiving server, ignoring any lower, potentially attacker-supplied, copy. Reliably
- * telling those apart in general requires knowing the receiving MTA's own authserv-id ahead
- * of time. This implementation aggregates across ALL Authentication-Results header values
- * handed to it (the spec explicitly permits this for the observed split-header case: "one
- * header has only dmarc=pass …, the other only dkim=pass"). Any explicit fail/softfail/none
- * found in ANY of them for dmarc or dkim fails the whole message — so aggregating only ever
- * makes the check STRICTER (a forged header claiming failure still blocks), never looser,
- * except that a forged PASS clause lower in the header block (which would require a spoofed
- * email actually reaching a point in the pipeline with no real Authentication-Results from
- * the real Titan-hosted receiving server at all, an already-anomalous state) could in theory
- * slip through unnoticed. This is flagged as an open hardening item for whoever next changes
- * which mail server receives this mailbox — restrict to a known authserv-id allowlist then.
+ * Only the Authentication-Results header(s) added by the actual receiving server are
+ * trusted: the topmost CONTIGUOUS block of header values whose authserv-id (the token before
+ * the first `;`) matches the very first header's authserv-id. Titan splits its own results
+ * across two adjacent headers sharing one authserv-id (e.g. `mx.flockmail.com` — one header
+ * carries only `dmarc=pass …`, the other only `dkim=pass …`), so that whole contiguous run is
+ * aggregated together. A header further down with a DIFFERENT authserv-id — which a message
+ * could carry if something upstream of the real receiving server injected its own forged
+ * "Authentication-Results" claiming a pass — is never consulted, even to claim a pass. The
+ * same topmost rule applies to `Received-SPF`: only the first header value is used when more
+ * than one is present.
  */
 
 export type AirbnbSyncMode = "direct" | "forwarded";
@@ -105,6 +102,28 @@ interface AuthAggregate {
   spfFailLike: boolean;
 }
 
+/** The authserv-id is the token before the first `;` in an Authentication-Results value. */
+function authservId(line: string): string {
+  const idx = line.indexOf(";");
+  return (idx === -1 ? line : line.slice(0, idx)).trim().toLowerCase();
+}
+
+/**
+ * Returns only the topmost contiguous run of header values sharing the first header's
+ * authserv-id — never a header further down with a different authserv-id, even one claiming
+ * a pass (see this file's header comment).
+ */
+function topmostContiguousAuthenticationResults(lines: string[]): string[] {
+  if (lines.length === 0) return [];
+  const firstId = authservId(lines[0]);
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (authservId(line) !== firstId) break;
+    kept.push(line);
+  }
+  return kept;
+}
+
 /** Aggregates dmarc=/dkim=/spf= verdicts across every Authentication-Results header value. */
 function aggregateAuthenticationResults(lines: string[]): AuthAggregate {
   const agg: AuthAggregate = {
@@ -154,13 +173,15 @@ function aggregateAuthenticationResults(lines: string[]): AuthAggregate {
  * trusts `From:` alone — see the mode-specific rules in this file's header comment.
  */
 export function evaluateAirbnbEmailAuthenticity(input: AirbnbEmailAuthInput): AirbnbEmailAuthVerdict {
-  const agg = aggregateAuthenticationResults(input.authenticationResults);
+  const agg = aggregateAuthenticationResults(topmostContiguousAuthenticationResults(input.authenticationResults));
 
   if (agg.dmarcFailLike) return fail("DMARC check failed on the receiving hop.");
   if (agg.dkimFailLike) return fail("DKIM check failed on the receiving hop.");
   if (agg.spfPresent && agg.spfFailLike) return fail("SPF check failed on the receiving hop.");
 
-  const spfPass = agg.spfPresent ? agg.spfPass : input.receivedSpf.some((line) => /\bpass\b/i.test(line));
+  // Topmost rule applies to Received-SPF too — only the first header value, never a lower one.
+  const firstReceivedSpf = input.receivedSpf[0];
+  const spfPass = agg.spfPresent ? agg.spfPass : !!firstReceivedSpf && /\bpass\b/i.test(firstReceivedSpf);
   if (!spfPass) return fail("SPF did not pass on the receiving hop.");
   if (!agg.dmarcPass) return fail("DMARC did not pass on the receiving hop.");
   if (!agg.dkimPass) return fail("DKIM did not pass on the receiving hop.");
@@ -183,8 +204,16 @@ export function evaluateAirbnbEmailAuthenticity(input: AirbnbEmailAuthInput): Ai
   if (input.allowedForwarders.length === 0) {
     return fail("No authorized forwarders are configured.");
   }
-  const forwarderCandidate = emailAddressOnly(input.fromAddress) ?? emailAddressOnly(input.returnPath);
-  if (!forwarderCandidate || !input.allowedForwarders.includes(forwarderCandidate)) {
+  // §8.3 review fix: EITHER the forwarder's From or its Return-Path being on the allowlist is
+  // sufficient (not "From, falling back to Return-Path only when From is unusable") — the
+  // hop's own DMARC/DKIM/SPF pass (checked above) is still required regardless of which one
+  // matched.
+  const fromCandidate = emailAddressOnly(input.fromAddress);
+  const returnPathCandidate = emailAddressOnly(input.returnPath);
+  const isAuthorizedForwarder =
+    (fromCandidate !== null && input.allowedForwarders.includes(fromCandidate)) ||
+    (returnPathCandidate !== null && input.allowedForwarders.includes(returnPathCandidate));
+  if (!isAuthorizedForwarder) {
     return fail("Message was not forwarded by an authorized forwarder.");
   }
   if (input.originalFromAddress) {

@@ -786,6 +786,19 @@ emails. Implemented substantially as recommended above, with these choices recor
   to `vercel.json`'s `crons` or a GitHub Actions workflow. Enabling a schedule is a later
   Owner decision.
 
+**Review-fix pass (same day, before merge) — see DEC-049's addendum for the full list.** The
+"aggregates across every `Authentication-Results` header" bullet above is superseded: only
+the topmost CONTIGUOUS run of headers sharing the first header's authserv-id is consulted
+now (Titan's real split pair is still aggregated together; a forged header further down under
+a different authserv-id is not). Also fixed: date-fallback matching is exact-dates-only and
+now considers iCal-linked rows too, plus a new conflicting-code guard; ambiguity-flagging
+skips cancelled/admin-locked rows and never clobbers a prior one-way-door reason;
+verified-field conflicts are now recorded `needs_review` instead of silently dropped;
+`dataCompletenessStatus` reads the row's real stored phone/email instead of a hardcoded null;
+malformed `fieldProvenance` JSON no longer crashes a run; alteration-applied emails recover
+their listing via a body-line scan when the usual anchor is absent; and the cron's 500 path no
+longer echoes `err.message` (which could carry host/credential text).
+
 ---
 
 ## 9. Security and privacy requirements

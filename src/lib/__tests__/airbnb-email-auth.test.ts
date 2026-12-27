@@ -94,6 +94,50 @@ describe("evaluateAirbnbEmailAuthenticity — direct mode", () => {
     const verdict = evaluateAirbnbEmailAuthenticity(baseDirect({ dkimSignatureDomains: [] }));
     expect(verdict).toEqual({ trusted: true });
   });
+
+  it("item 8: a forged dmarc=pass/dkim=pass header further down, under a DIFFERENT authserv-id, never rescues an otherwise-failing message", () => {
+    const verdict = evaluateAirbnbEmailAuthenticity(
+      baseDirect({
+        authenticationResults: [
+          // The real receiving server's own header(s) — DMARC fails here.
+          "mx.titan.email; dmarc=fail header.from=airbnb.com",
+          "mx.titan.email; dkim=pass",
+          // A forged header under a different authserv-id, further down — never consulted.
+          "mx.attacker-controlled.test; dmarc=pass header.from=airbnb.com; dkim=pass; spf=pass",
+        ],
+      })
+    );
+    expect(verdict.trusted).toBe(false);
+  });
+
+  it("item 8: only the topmost contiguous Authentication-Results block (shared authserv-id) is aggregated — a legitimate split-header pair is unaffected by an unrelated header below it", () => {
+    const verdict = evaluateAirbnbEmailAuthenticity(
+      baseDirect({
+        authenticationResults: [
+          "mx.titan.email; dmarc=pass header.from=airbnb.com",
+          "mx.titan.email; dkim=pass",
+          "mx.some-other-hop.test; dmarc=fail; dkim=fail",
+        ],
+      })
+    );
+    expect(verdict).toEqual({ trusted: true });
+  });
+
+  it("item 8: Received-SPF also uses only the first header when more than one is present", () => {
+    const verdict = evaluateAirbnbEmailAuthenticity(
+      baseDirect({
+        authenticationResults: [
+          "mx.titan.email; dmarc=pass header.from=airbnb.com",
+          "mx.titan.email; dkim=pass",
+        ],
+        receivedSpf: [
+          "fail (mx.titan.email: domain of airbnb.com does not designate 9.9.9.9 as permitted sender)",
+          "pass (mx.titan.email: domain of airbnb.com designates 1.2.3.4 as permitted sender)",
+        ],
+      })
+    );
+    expect(verdict.trusted).toBe(false); // the first (failing) Received-SPF wins, not the second
+  });
 });
 
 describe("evaluateAirbnbEmailAuthenticity — forwarded mode", () => {
@@ -126,9 +170,13 @@ describe("evaluateAirbnbEmailAuthenticity — forwarded mode", () => {
     expect(verdict.trusted).toBe(false);
   });
 
-  it("rejects a forwarder outside the allowlist", () => {
+  it("rejects a forwarder outside the allowlist (neither From nor Return-Path match)", () => {
     const verdict = evaluateAirbnbEmailAuthenticity(
-      baseForwarded({ fromAddress: "Someone Else <attacker@evil.test>", allowedForwarders: ["reservations@hil-internal.test"] })
+      baseForwarded({
+        fromAddress: "Someone Else <attacker@evil.test>",
+        returnPath: "<attacker@evil.test>",
+        allowedForwarders: ["reservations@hil-internal.test"],
+      })
     );
     expect(verdict.trusted).toBe(false);
   });
@@ -138,6 +186,28 @@ describe("evaluateAirbnbEmailAuthenticity — forwarded mode", () => {
       baseForwarded({ fromAddress: null, returnPath: "<reservations@hil-internal.test>" })
     );
     expect(verdict).toEqual({ trusted: true });
+  });
+
+  it("item 9: trusts the message when From is NOT on the allowlist but Return-Path IS (either/or, not From-only-with-fallback)", () => {
+    const verdict = evaluateAirbnbEmailAuthenticity(
+      baseForwarded({
+        fromAddress: "Some Other Address <not-allowlisted@hil-internal.test>",
+        returnPath: "<reservations@hil-internal.test>",
+        allowedForwarders: ["reservations@hil-internal.test"],
+      })
+    );
+    expect(verdict).toEqual({ trusted: true });
+  });
+
+  it("item 9: still rejects when NEITHER From nor Return-Path is on the allowlist", () => {
+    const verdict = evaluateAirbnbEmailAuthenticity(
+      baseForwarded({
+        fromAddress: "Some Other Address <not-allowlisted@hil-internal.test>",
+        returnPath: "<also-not-allowlisted@hil-internal.test>",
+        allowedForwarders: ["reservations@hil-internal.test"],
+      })
+    );
+    expect(verdict.trusted).toBe(false);
   });
 
   it("rejects a failed SPF/DKIM/DMARC on the forwarding hop even from an allowed forwarder", () => {

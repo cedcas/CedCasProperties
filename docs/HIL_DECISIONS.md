@@ -2949,6 +2949,79 @@ provenance/precedence/one-way-invariant mechanisms, reused rather than re-invent
 - Owner-block/cancelled-event real-sample verification gaps noted in Phase 2 (DEC-045
   addendum) are unrelated to this phase and remain open.
 
+### Implementation note (2026-12-26 review-fix pass — addendum)
+
+A code review of the initial implementation (same branch, before merge) found 10 defects,
+all fixed in the same branch before any merge — several change behavior described above:
+
+- **Authenticity (`src/lib/airbnb-email-auth.ts`) — "topmost" is no longer a documented
+  simplification, it's the actual rule.** The "aggregate across ALL Authentication-Results
+  headers" paragraph above is superseded: only the topmost CONTIGUOUS run of header values
+  sharing the first header's authserv-id (the token before the first `;`) is ever consulted —
+  Titan's real split pair (shared authserv-id, e.g. `mx.flockmail.com`) is still aggregated
+  together, but a header further down under a DIFFERENT authserv-id is never consulted, even
+  to claim a pass. The same topmost rule applies to `Received-SPF`: only the first header
+  value is used when more than one is present.
+- **Forwarded-mode forwarder check is now genuinely either/or.** §8.3 says to check the
+  forwarder's From *and/or* Return-Path; the initial build checked Return-Path only as a
+  fallback when From had no usable address at all. It now accepts the message when EITHER
+  address is on `AIRBNB_SYNC_ALLOWED_FORWARDERS` (the hop's own DMARC/DKIM/SPF pass is still
+  required regardless of which one matched). An empty allowlist still trusts nothing.
+- **Date-fallback matching (`src/lib/airbnb-email-sync.ts`) is now exact-dates-only and
+  considers iCal-linked rows too.** The initial build used `rangesOverlap` and only looked at
+  unlinked rows. It now requires `checkInDate`/`checkOutDate` to equal the email's dates
+  exactly (UTC midnight), and considers every non-merged, non-cancelled `sourceChannel:
+  "airbnb"` row on the property — unlinked OR already iCal-linked — filtered down to codeless
+  ones for the actual match (an iCal-before-email row whose DESCRIPTION carried no code still
+  gets enriched by its email this way). New **conflicting-code guard**: if the email's code
+  matches nothing, and exactly one same-property/exact-date row stores a DIFFERENT non-empty
+  code, nothing is created or enriched — a new `code_conflict` plan action flags that one row
+  `needs_review` instead, since creating a new row there would duplicate it under a second
+  code.
+- **`flagAmbiguousCandidates` now skips cancelled and admin-locked rows, and never replaces
+  an existing ambiguity one-way-door reason with a different one.** The initial build could
+  flip a `cancelled` row back to `needs_review`, or overwrite an admin's explicit resolve/
+  merge lock (`fieldProvenance.reservationStatus.verified === true`), when it was swept up as
+  an ambiguous candidate. It also could silently replace a prior `isAmbiguityNeedsReviewReason`
+  reason (Phase 2's one-way door) with this run's different reason.
+- **Verified-field conflicts are now recorded for review (§4), not silently dropped.** The
+  initial build's `continue`-and-skip on a verified field just dropped a conflicting email
+  value with no trace. It now flags the stay `needs_review` with a reason naming the
+  conflicting field(s) (contact fields, the reservation code, or dates) whenever an email
+  value actually disagrees with a verified one — unless the row is `cancelled` or
+  admin-locked, in which case the verified value is kept and nothing is flagged (there's
+  nothing left for an admin to resolve).
+- **`dataCompletenessStatus` on enrich no longer ignores phone/email already on file.** The
+  planner hardcoded `guestPhone: null, guestEmail: null` when recomputing completeness during
+  an enrich, which could DOWNGRADE a row that already had a phone/email on file (e.g. added by
+  HIL staff after the Airbnb stay was created). The candidate select now loads
+  `guestPhone`/`guestEmail` and passes the stored values through unchanged (never written,
+  never logged) into the completeness computation.
+- **Malformed `fieldProvenance` JSON no longer crashes a run.** The matcher's raw-provenance
+  read (needed for the `__airbnbEmail` ordering sidecar) used a bare `JSON.parse` on a
+  DB-stored string; a new `safeParseProvenanceRaw` helper makes it behave like
+  `guest-stay.ts`'s own `parseFieldProvenance` — unreadable JSON is treated as `{}`.
+- **Alteration-applied ("modification") emails no longer lose the listing.** These emails
+  carry the listing title on its own line but have none of the "Entire home/apt" anchor the
+  extractor relied on. When that anchor is absent AND the email classifies as `modification`,
+  a new `findListingSlugByScanningLines` fallback scans every body line through the existing
+  `mapListingTitleToPropertySlug`, using the result only when exactly one distinct slug
+  matched — never a guess. Scoped to `modification` only (not cancellation/other), since a
+  cancellation body's free-text guest sentence must never be scanned for a listing match, and
+  confirmation/reminder bodies always carry the anchor already.
+- **Cron error responses no longer leak detail.** `GET /api/cron/sync-airbnb-emails`'s 500
+  path returned `err.message` verbatim, which for an IMAP/DB connection failure can carry
+  host/user/credential text. It now returns `{ error: "sync_failed" }` and logs only the
+  error's `name` (and `code`, if the thrown value has a string one) server-side — never the
+  message.
+- Batch-cap/ordering (item 11 of the review) was checked and found correct as built: the cap
+  counts only not-yet-processed messages, and processing is oldest-first by email Date. No
+  change needed.
+
+No schema change in this pass (the additive migration from the initial build is unchanged),
+and the fail-closed cron auth, read-only IMAP, dedupe, audit-logging, and out-of-order
+`__airbnbEmail` watermark mechanisms described above are all unchanged.
+
 ### Supersedes
 
 None — net new. Builds on DEC-045 (Phase 1/2), the Phase 3 addendum, and DEC-046 (Phase 4)

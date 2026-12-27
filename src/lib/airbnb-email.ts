@@ -168,8 +168,7 @@ export function mapListingTitleToPropertySlug(listingTitle: string | null | unde
 /**
  * Pulls the listing title line out of a confirmation/reminder body: the line immediately
  * before "Entire home/apt". Alteration emails carry the listing name on its own line too,
- * without that anchor — callers that need the alteration-email shape should pass the
- * candidate line directly to `mapListingTitleToPropertySlug` instead.
+ * without that anchor — see `findListingSlugByScanningLines` below for that shape.
  */
 export function extractListingTitleBeforeEntireHomeApt(body: string): string | null {
   const normalized = normalizeEmailText(body);
@@ -180,6 +179,25 @@ export function extractListingTitleBeforeEntireHomeApt(body: string): string | n
     if (lines[i]) return lines[i];
   }
   return null;
+}
+
+/**
+ * Fallback listing lookup for bodies with no "Entire home/apt" anchor — alteration-applied
+ * emails ("Reservation updated", "Your reservation change was accepted") carry the listing
+ * title on its own line but never that anchor. Scans every body line through
+ * `mapListingTitleToPropertySlug` and uses the result only if EXACTLY ONE distinct slug
+ * matched across the whole body — never a guess. A body that happens to match two different
+ * listings (or none) returns null, same as the anchor-based extractor.
+ */
+export function findListingSlugByScanningLines(body: string): string | null {
+  const normalized = normalizeEmailText(body);
+  const lines = normalized.split("\n").map((l) => l.trim()).filter(Boolean);
+  const slugs = new Set<string>();
+  for (const line of lines) {
+    const slug = mapListingTitleToPropertySlug(line);
+    if (slug) slugs.add(slug);
+  }
+  return slugs.size === 1 ? [...slugs][0] : null;
 }
 
 // ── Guest name extraction ────────────────────────────────────────────────────
@@ -393,7 +411,14 @@ export function extractAirbnbEmailFields(
     extractReservationCodeFromEmail(normalizedBody) || extractReservationCodeFromEmail(normalizedSubject);
 
   const listingTitle = extractListingTitleBeforeEntireHomeApt(normalizedBody);
-  const propertySlug = mapListingTitleToPropertySlug(listingTitle);
+  // Alteration-applied emails have no "Entire home/apt" anchor (§7 review fix) — fall back to
+  // scanning every body line, used only when exactly one listing slug matches. Scoped to
+  // `modification` only: a cancellation body's free-form "Unfortunately, your guest ..."
+  // sentence is guest free-text that must never be scanned for a listing match, and a
+  // confirmation/reminder body always carries the anchor, so neither needs this fallback.
+  const propertySlug =
+    mapListingTitleToPropertySlug(listingTitle) ??
+    (classification === "modification" ? findListingSlugByScanningLines(normalizedBody) : null);
 
   const { firstName, lastName } = extractGuestNameFromEmail(normalizedSubject, normalizedBody);
 

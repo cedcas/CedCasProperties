@@ -16,8 +16,9 @@ import "server-only";
 import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { rangesOverlap } from "@/lib/dates";
+import { toUtcMidnight } from "@/lib/dates";
 import { logAction } from "@/lib/log";
+import { isAmbiguityNeedsReviewReason, parseFieldProvenance } from "@/lib/guest-stay";
 import { classifyAirbnbEmail, extractAirbnbEmailFields, type AirbnbEmailClassification } from "@/lib/airbnb-email";
 import {
   evaluateAirbnbEmailAuthenticity,
@@ -70,6 +71,8 @@ const CANDIDATE_SELECT = {
   externalReservationCode: true,
   guestFirstName: true,
   guestLastName: true,
+  guestPhone: true,
+  guestEmail: true,
   guestCount: true,
   fieldProvenance: true,
 } satisfies Prisma.GuestStaySelect;
@@ -120,6 +123,7 @@ function outcomeForAction(action: AirbnbEmailPlan["action"]): string {
     case "no_match":
       return "no_match";
     case "ambiguous":
+    case "code_conflict":
       return "ambiguous";
     case "status_locked":
       return "status_locked";
@@ -135,21 +139,37 @@ function outcomeForAction(action: AirbnbEmailPlan["action"]): string {
 }
 
 function needsReviewForAction(plan: AirbnbEmailPlan): boolean {
-  if (plan.action === "ambiguous") return true;
+  if (plan.action === "ambiguous" || plan.action === "code_conflict") return true;
   if (plan.action === "create") return plan.payload.reservationStatus === "needs_review";
   if (plan.action === "update") return plan.payload.reservationStatus === "needs_review";
   return false;
 }
 
-/** Flags every ambiguous candidate needs_review (never overwrites an already-ambiguity-flagged or cancelled/merged row). */
+/**
+ * Flags every ambiguous candidate needs_review. Never touches:
+ *  - a merged-away row (mergedIntoStayId set);
+ *  - a `cancelled` row — a cancellation is a terminal state, not something to re-review;
+ *  - an admin-locked row (`fieldProvenance.reservationStatus.verified === true`) — the
+ *    Owner's explicit resolve/merge decision is never silently overridden by an automated
+ *    ambiguity flag;
+ *  - a row already carrying a DIFFERENT ambiguity reason that Phase 2 treats as a one-way
+ *    door (`isAmbiguityNeedsReviewReason`) — that reason is never replaced, only ever cleared
+ *    by an admin action.
+ * A row already flagged with this exact reason is left alone too (no-op, avoids churning
+ * `lastSyncedFromSourceAt` on every re-run).
+ */
 async function flagAmbiguousCandidates(db: Db, candidateIds: number[], reason: string, now: Date): Promise<void> {
   const rows = await db.guestStay.findMany({
     where: { id: { in: candidateIds } },
-    select: { id: true, reservationStatus: true, needsReviewReason: true, mergedIntoStayId: true },
+    select: { id: true, reservationStatus: true, needsReviewReason: true, mergedIntoStayId: true, fieldProvenance: true },
   });
   for (const row of rows) {
     if (row.mergedIntoStayId !== null) continue;
+    if (row.reservationStatus === "cancelled") continue;
+    const provenance = parseFieldProvenance(row.fieldProvenance);
+    if (provenance.reservationStatus?.verified === true) continue;
     if (row.reservationStatus === "needs_review" && row.needsReviewReason === reason) continue;
+    if (isAmbiguityNeedsReviewReason(row.needsReviewReason) && row.needsReviewReason !== reason) continue;
     await db.guestStay.update({
       where: { id: row.id },
       data: { reservationStatus: "needs_review", needsReviewReason: reason, lastSyncedFromSourceAt: now },
@@ -232,22 +252,48 @@ export async function processAirbnbSyncMessage(
       })
     : [];
 
+  // Date-fallback matching (only consulted when no code match exists, spec §5.3-style rule):
+  // EXACT dates only (checkInDate AND checkOutDate equal the email's, at UTC midnight) —
+  // never an overlap. Considers every non-merged, non-cancelled `sourceChannel:"airbnb"` row
+  // on the property, whether unlinked OR already iCal-linked (`externalCalendarEventId` set;
+  // never changed here — covers an iCal-before-email row whose iCal DESCRIPTION carried no
+  // code, so it still gets enriched by its email). Filtered down to codeless rows for
+  // matching; a same-dates row that already stores a DIFFERENT non-empty code is deliberately
+  // excluded from `candidatesByPropertyAndDates` (see `conflictingCodeCandidateId` below) —
+  // creating a new row against it would duplicate that stay under a second code.
   let candidatesByPropertyAndDates: AirbnbEmailCandidateRow[] = [];
+  let conflictingCodeCandidateId: number | null = null;
   if (candidatesByCode.length === 0 && propertyId !== null && fields.checkInDate && fields.checkOutDate) {
-    const unlinkedCodeless = await db.guestStay.findMany({
-      where: {
-        propertyId,
-        sourceChannel: "airbnb",
-        externalCalendarEventId: null,
-        mergedIntoStayId: null,
-        reservationStatus: { not: "cancelled" },
-        OR: [{ externalReservationCode: null }, { externalReservationCode: "" }],
-      },
-      select: CANDIDATE_SELECT,
-    });
-    candidatesByPropertyAndDates = unlinkedCodeless.filter(
-      (c) => c.checkInDate && c.checkOutDate && rangesOverlap(fields.checkInDate as Date, fields.checkOutDate as Date, c.checkInDate, c.checkOutDate)
+    const emailCheckIn = toUtcMidnight(fields.checkInDate).getTime();
+    const emailCheckOut = toUtcMidnight(fields.checkOutDate).getTime();
+    const sameDatesAirbnbRows = (
+      await db.guestStay.findMany({
+        where: {
+          propertyId,
+          sourceChannel: "airbnb",
+          mergedIntoStayId: null,
+          reservationStatus: { not: "cancelled" },
+        },
+        select: CANDIDATE_SELECT,
+      })
+    ).filter(
+      (c) =>
+        c.checkInDate &&
+        c.checkOutDate &&
+        toUtcMidnight(c.checkInDate).getTime() === emailCheckIn &&
+        toUtcMidnight(c.checkOutDate).getTime() === emailCheckOut
     );
+
+    candidatesByPropertyAndDates = sameDatesAirbnbRows.filter(
+      (c) => !c.externalReservationCode || c.externalReservationCode.trim() === ""
+    );
+
+    if (code && candidatesByPropertyAndDates.length === 0 && sameDatesAirbnbRows.length === 1) {
+      const only = sameDatesAirbnbRows[0];
+      if (only.externalReservationCode && only.externalReservationCode.trim() !== "" && only.externalReservationCode !== code) {
+        conflictingCodeCandidateId = only.id;
+      }
+    }
   }
 
   const plan = planAirbnbEmailGuestStayAction({
@@ -256,6 +302,7 @@ export async function processAirbnbSyncMessage(
     propertyId,
     candidatesByCode,
     candidatesByPropertyAndDates,
+    conflictingCodeCandidateId,
     emailMessageDate: message.emailDate,
     now,
   });
@@ -313,6 +360,18 @@ export async function processAirbnbSyncMessage(
         action: "Flagged possible duplicate Airbnb stays from email",
         module: "guestStays",
         target: plan.candidateIds.join(","),
+        metadata: { source: "airbnb_email", classification },
+      });
+      break;
+    }
+    case "code_conflict": {
+      await flagAmbiguousCandidates(db, [plan.candidateId], plan.reason, now);
+      await logAction({
+        actor: "system",
+        actorRole: "system",
+        action: "Flagged possible duplicate Airbnb stay (conflicting reservation code) from email",
+        module: "guestStays",
+        target: String(plan.candidateId),
         metadata: { source: "airbnb_email", classification },
       });
       break;

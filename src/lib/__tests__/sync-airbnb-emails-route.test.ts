@@ -113,7 +113,7 @@ describe("GET /api/cron/sync-airbnb-emails — processing and counts", () => {
     });
   });
 
-  it("returns 500 with only the error message when IMAP/DB fails — never leaks the mailbox password", async () => {
+  it("returns a generic 500 when IMAP/DB fails — never leaks the error message, host, or mailbox password (item 10)", async () => {
     isAirbnbSyncConfigured.mockReturnValue(true);
     loadAirbnbSyncEnvConfig.mockReturnValue({
       host: "h",
@@ -126,12 +126,51 @@ describe("GET /api/cron/sync-airbnb-emails — processing and counts", () => {
       lookbackDays: 30,
       maxMessages: 50,
     });
-    fetchAirbnbSyncMessages.mockRejectedValue(new Error("mailbox unreachable"));
+    fetchAirbnbSyncMessages.mockRejectedValue(
+      new Error("connect ECONNREFUSED h:993 for user u with password super-secret-password")
+    );
 
-    const res = await GET(makeRequest("Bearer test-cron-secret"));
-    const body = await res.json();
-    expect(res.status).toBe(500);
-    expect(body).toEqual({ error: "mailbox unreachable" });
-    expect(JSON.stringify(body)).not.toContain("super-secret-password");
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await GET(makeRequest("Bearer test-cron-secret"));
+      const body = await res.json();
+      expect(res.status).toBe(500);
+      expect(body).toEqual({ error: "sync_failed" });
+      expect(JSON.stringify(body)).not.toContain("super-secret-password");
+
+      // The server-side log must never carry the raw error message either (it could contain
+      // host/user/credential details) — only a generic name/code.
+      const loggedText = consoleErrorSpy.mock.calls.map((call) => JSON.stringify(call)).join("\n");
+      expect(loggedText).not.toContain("super-secret-password");
+      expect(loggedText).not.toContain("ECONNREFUSED");
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("returns a generic 500 for a non-Error throw too", async () => {
+    isAirbnbSyncConfigured.mockReturnValue(true);
+    loadAirbnbSyncEnvConfig.mockReturnValue({
+      host: "h",
+      port: 993,
+      user: "u",
+      password: "p",
+      folder: "INBOX/Airbnb/Reservation",
+      mode: "direct",
+      allowedForwarders: [],
+      lookbackDays: 30,
+      maxMessages: 50,
+    });
+    fetchAirbnbSyncMessages.mockRejectedValue("plain string failure");
+
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await GET(makeRequest("Bearer test-cron-secret"));
+      const body = await res.json();
+      expect(res.status).toBe(500);
+      expect(body).toEqual({ error: "sync_failed" });
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });

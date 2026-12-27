@@ -354,6 +354,142 @@ describe("processAirbnbSyncMessage — create / enrich / cancel / ambiguous", ()
   });
 });
 
+describe("processAirbnbSyncMessage — date-fallback matching (item 2)", () => {
+  function confirmationBodyNoCode(listingTitle: string, dateLine: string, guestsLine: string): string {
+    return [listingTitle, "Entire home/apt", "", "Check-in  Checkout", dateLine, "", "GUESTS", guestsLine].join("\n");
+  }
+
+  it("requires EXACT dates, not merely an overlap — an overlapping-but-inexact row is never matched", async () => {
+    const db = new FakeDb();
+    db.seedStay({
+      sourceChannel: "airbnb",
+      propertyId: 10,
+      externalReservationCode: null,
+      checkInDate: new Date("2026-12-27T00:00:00Z"),
+      checkOutDate: new Date("2026-12-30T00:00:00Z"),
+    });
+    const msg = message({
+      bodyText: confirmationBodyNoCode("Cozy 1BR Haven | Pool & Netflix", "Mon, Dec 28, 2026   Tue, Dec 29, 2026", "2 adults"),
+    });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, msg);
+    expect(result.outcome).toBe("created"); // never enriched the overlapping-but-inexact row
+    expect(db.guestStays).toHaveLength(2);
+  });
+
+  it("considers an iCal-linked codeless row too — enriches it rather than creating a duplicate", async () => {
+    const db = new FakeDb();
+    db.seedStay({
+      sourceChannel: "airbnb",
+      propertyId: 10,
+      externalCalendarEventId: 777,
+      externalReservationCode: null,
+      checkInDate: new Date("2026-12-28T00:00:00Z"),
+      checkOutDate: new Date("2026-12-29T00:00:00Z"),
+    });
+    const msg = message({
+      bodyText: confirmationBodyNoCode("Cozy 1BR Haven | Pool & Netflix", "Mon, Dec 28, 2026   Tue, Dec 29, 2026", "2 adults"),
+    });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, msg);
+    expect(result.outcome).toBe("enriched");
+    expect(db.guestStays).toHaveLength(1);
+    expect(db.guestStays[0]).toMatchObject({ externalCalendarEventId: 777, guestFirstName: "Guest", guestLastName: "A" });
+  });
+
+  it("a code matching nothing, with exactly one same-property/exact-date row storing a DIFFERENT code, is flagged — never creates a duplicate", async () => {
+    const db = new FakeDb();
+    const other = db.seedStay({
+      sourceChannel: "airbnb",
+      propertyId: 10,
+      externalReservationCode: "HM99999999",
+      checkInDate: new Date("2026-12-28T00:00:00Z"),
+      checkOutDate: new Date("2026-12-29T00:00:00Z"),
+    });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, message()); // message()'s code (HM00000001) matches nothing
+    expect(result.outcome).toBe("ambiguous");
+    expect(result.needsReview).toBe(true);
+    expect(db.guestStays).toHaveLength(1); // no new row created
+
+    const row = db.guestStays.find((r) => r.id === other.id)!;
+    expect(row.reservationStatus).toBe("needs_review");
+    expect(row.guestFirstName).toBeNull(); // never written
+    expect(row.externalReservationCode).toBe("HM99999999"); // unchanged
+  });
+});
+
+describe("flagAmbiguousCandidates — skip rules (item 3)", () => {
+  it("never flags a cancelled row even when it's part of an ambiguous code match", async () => {
+    const db = new FakeDb();
+    db.seedStay({ id: 1, externalReservationCode: CODE, reservationStatus: "cancelled" });
+    db.seedStay({ id: 2, externalReservationCode: CODE });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, message());
+    expect(result.outcome).toBe("ambiguous");
+
+    const cancelledRow = db.guestStays.find((r) => r.id === 1)!;
+    const otherRow = db.guestStays.find((r) => r.id === 2)!;
+    expect(cancelledRow.reservationStatus).toBe("cancelled");
+    expect(cancelledRow.needsReviewReason).toBeNull();
+    expect(otherRow.reservationStatus).toBe("needs_review");
+  });
+
+  it("never flags an admin-locked row (reservationStatus verified) even when ambiguous", async () => {
+    const db = new FakeDb();
+    db.seedStay({
+      id: 1,
+      externalReservationCode: CODE,
+      reservationStatus: "confirmed",
+      fieldProvenance: JSON.stringify({ reservationStatus: { source: "manual", verified: true, resolvedStatus: "confirmed" } }),
+    });
+    db.seedStay({ id: 2, externalReservationCode: CODE });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, message());
+    expect(result.outcome).toBe("ambiguous");
+
+    const lockedRow = db.guestStays.find((r) => r.id === 1)!;
+    const otherRow = db.guestStays.find((r) => r.id === 2)!;
+    expect(lockedRow.reservationStatus).toBe("confirmed"); // untouched — admin-locked
+    expect(otherRow.reservationStatus).toBe("needs_review");
+  });
+
+  it("never replaces an existing one-way-door ambiguity reason with a different one", async () => {
+    const db = new FakeDb();
+    const PRIOR_REASON = "Possible duplicate: an existing unlinked Airbnb stay on this property overlaps these dates";
+    db.seedStay({ id: 1, externalReservationCode: CODE, reservationStatus: "needs_review", needsReviewReason: PRIOR_REASON });
+    db.seedStay({ id: 2, externalReservationCode: CODE });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, message());
+    expect(result.outcome).toBe("ambiguous");
+
+    const priorRow = db.guestStays.find((r) => r.id === 1)!;
+    expect(priorRow.needsReviewReason).toBe(PRIOR_REASON); // one-way door preserved, not overwritten
+  });
+});
+
+describe("processAirbnbSyncMessage — verified-field conflicts are recorded, not silently dropped (item 4)", () => {
+  it("a conflicting email value against a verified field keeps the verified value and flags needs_review", async () => {
+    const db = new FakeDb();
+    db.seedStay({
+      externalReservationCode: CODE,
+      checkInDate: new Date("2026-12-28T00:00:00Z"),
+      checkOutDate: new Date("2026-12-29T00:00:00Z"),
+      guestFirstName: "Verified",
+      guestLastName: "Guest",
+      fieldProvenance: JSON.stringify({
+        guestFirstName: { source: "manual", verified: true },
+        guestLastName: { source: "manual", verified: true },
+      }),
+    });
+
+    const result = await processAirbnbSyncMessage(db as never, CONFIG, message()); // message()'s guest is "Guest A" — conflicts
+    expect(result.outcome).toBe("enriched");
+    expect(result.needsReview).toBe(true);
+    expect(db.guestStays[0]).toMatchObject({ guestFirstName: "Verified", guestLastName: "Guest", reservationStatus: "needs_review" });
+  });
+});
+
 describe("processAirbnbSyncMessage — never leaks PII into rawExtract", () => {
   it("rawExtract never contains a phone-like digit run or the raw body text", async () => {
     const db = new FakeDb();
