@@ -69,4 +69,17 @@ describe("UGSR one-way invariant", () => {
       expect(readSource(file)).not.toContain("guest-stay-admin");
     }
   });
+
+  // UGSR Phase 5 (P06, DEC-049): the Airbnb email enrichment modules read/write only
+  // GuestStay/ProcessedAirbnbEmail (plus a read-only Property.slug lookup) — never Booking,
+  // AvailabilityBlock, or ExternalCalendarEvent — and are never called from inside these
+  // three files at all (unlike guest-stay-sync.ts's write hooks, which legitimately are).
+  it("the Phase 5 (P06) email-enrichment modules are never imported by availability.ts, booking-amendment.ts, or external-calendar-sync.ts", () => {
+    for (const file of ["src/lib/availability.ts", "src/lib/booking-amendment.ts", "src/lib/external-calendar-sync.ts"]) {
+      const source = readSource(file);
+      for (const needle of ["airbnb-email", "ProcessedAirbnbEmail"]) {
+        expect(source).not.toContain(needle);
+      }
+    }
+  });
 });
