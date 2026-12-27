@@ -4,6 +4,44 @@
 
 ---
 
+## 2026-12-26 — TEMPORARY December 2026 Airbnb GuestStay backfill route (DEC-048) (chore/temp-dec-2026-guest-stay-backfill)
+
+Area: Website (UGSR)
+
+Status: Built and tested on `chore/temp-dec-2026-guest-stay-backfill` (from `origin/dev` at
+`7b7ac61`). No migration, no schema change. **Not yet run against any database.**
+
+### Outcome
+A new pure `src/lib/dec-2026-guest-stay-backfill.ts` (request validation, code/date
+matching against existing unmerged `sourceChannel: "airbnb"` `GuestStay` rows, create/
+enrich/skip/conflict planning, a deterministic sha256 `planHash`) plus a TEMPORARY
+admin-only route, `POST /api/admin/dev/backfill-dec-2026-guest-stays`, reconciles a batch
+of December 2026 Airbnb reservations (from confirmation emails — iCal carries no guest
+identity) against the registry, and separately backfills any December 2026 HIL `Booking`
+still missing its `GuestStay` row via the existing `planGuestStayFromBooking`. Dry run
+(no `confirm`/`planHash`) writes nothing and returns the plan + `planHash`; apply
+(`confirm` + matching `planHash`, no conflicts) writes every create/enrich in one
+`$transaction` and logs one count-only `AdminLog` entry. Auth requires DB role `admin`
+*and* the `guestStays` permission — a manager is rejected even with that permission set.
+Only `GuestStay` is ever written; the one-way-invariant test is unmodified and still
+passes. The real December reservation data is never hardcoded — only synthetic placeholders
+("Guest A", `HM00000001`) appear anywhere in code, tests, or docs. See
+[DEC-048](HIL_DECISIONS.md).
+
+### Material Changes
+- `src/lib/dec-2026-guest-stay-backfill.ts` (new, pure, unit-tested).
+- `src/app/api/admin/dev/backfill-dec-2026-guest-stays/route.ts` (new).
+- `src/lib/__tests__/dec-2026-guest-stay-backfill.test.ts` and
+  `-route.test.ts` (new, synthetic data only).
+- `docs/HIL_DECISIONS.md` (DEC-048), this entry, and `HIL_PROJECT_STATUS.md`.
+
+### Next
+Owner runs the dry run, reviews the plan, then applies it. Once confirmed, delete the route
+and the lib module (plus their tests) in a follow-up PR — same precedent as the
+`fix-b34-speed`/`fix-drive-times`/`fix-listing-presentation` route removals.
+
+---
+
 ## 2026-12-26 — Unified Guest Stay Registry (UGSR) Phase 4/P05 — Secure Guest Stay v1 API (feat/ugsr-phase-4-api)
 
 Area: Website
