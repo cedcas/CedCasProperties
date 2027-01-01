@@ -3538,3 +3538,134 @@ preferred to reduce how often the route opens a mailbox connection.
 The cadence portion of DEC-049's "recommended cadence is every 15 minutes" note and of the
 `chore/schedule-airbnb-email-sync-cron` update recorded in DEC-053/`HIL_PROJECT_STATUS.md` —
 every other part of both decisions is unchanged.
+
+---
+
+## DEC-055 — Provider-neutral inbound webhook for forwarded Airbnb reservation emails: DKIM content-authenticity, fail-closed gateway secret, reuse of `processAirbnbSyncMessage`
+
+Date: 2027-01-01
+Status: Implemented on branch `feat/airbnb-inbound-webhook-010127` (from `origin/dev` at
+`c4bc2b4`). No migration, no schema change. Committed locally, not pushed, no PR (explicit
+task constraint) — this merges to `dev` only, never `main`.
+Area: Website (UGSR / Airbnb email enrichment, inbound integrations, security)
+
+### Decision
+
+The Owner approved pushing Airbnb reservation emails to `haveninlipa.com` as they arrive —
+his Titan mailbox will forward Airbnb "Reservation confirmed"/cancelled/altered emails to a
+dedicated inbound address (e.g. `airbnb@in.haveninlipa.com`) instead of (or in addition to)
+relying solely on the once-daily IMAP cron (`GET /api/cron/sync-airbnb-emails`, DEC-054,
+**unchanged** — it stays as the backup path, same schedule, same behavior). The inbound
+PROVIDER (Resend inbound, Postmark inbound, Cloudflare Email Worker) has not been chosen
+yet, so this PR builds only the provider-neutral part:
+
+- **New route, `POST /api/webhooks/airbnb-email`** (`src/app/api/webhooks/airbnb-email/route.ts`).
+  Accepts either raw MIME (`Content-Type: message/rfc822` | `application/octet-stream` |
+  `text/plain`) or JSON (`{ "raw": "<base64 raw MIME>" }` or structured fields `{ from, to,
+  subject, date, messageId, text, html, headers }`), parsed by a new provider-agnostic
+  adapter (`src/lib/airbnb-webhook-adapter.ts`, uses the existing `mailparser` dependency —
+  no new dependency). Request bodies over 4 MiB are rejected `413` before parsing (Vercel's
+  serverless request-body ceiling is ~4.5 MB).
+- **Reuses `processAirbnbSyncMessage`** (`src/lib/airbnb-email-sync.ts`, DEC-049) unchanged
+  for classification, extraction, matching, and the `GuestStay`/`ProcessedAirbnbEmail`
+  writes — the exact same function the daily IMAP cron calls. The one-way invariant
+  (`GuestStay`/`ProcessedAirbnbEmail` only, never `Booking`/`AvailabilityBlock`/
+  `ExternalCalendarEvent`) is inherited unchanged.
+- **Idempotency, two layers, both inherited from the existing matching — no new dedupe
+  mechanism was needed:** an exact redelivery (same Message-ID) is a no-op via
+  `ProcessedAirbnbEmail.messageId`'s existing unique index; the SAME reservation arriving
+  twice under two DIFFERENT Message-IDs (e.g. a forward that re-mints one, or the same
+  reservation arriving once via this webhook and once via the daily IMAP cron) converges to
+  ONE `GuestStay` via the EXISTING match-by-`externalReservationCode` (then property+dates)
+  logic in `airbnb-email-match.ts` — completely unchanged by this PR. Proven by
+  `src/lib/__tests__/airbnb-inbound-webhook-dedup.test.ts`, which drives
+  `processAirbnbSyncMessage` twice with different Message-IDs for the same reservation code
+  and asserts exactly one `GuestStay` row results.
+- **Two independent, layered authentication checks** (`src/lib/airbnb-webhook-auth.ts`):
+  1. **Gateway secret** — a new, dedicated `AIRBNB_INBOUND_WEBHOOK_SECRET` env var, checked
+     via `Authorization: Bearer <secret>` (constant-time compared) or an HMAC-SHA256
+     signature in `X-Airbnb-Webhook-Signature: t=<unix_seconds>,v1=<hex>` over the exact raw
+     request body, with a 5-minute timestamp tolerance to bound replay of a captured
+     signature. **Fails closed**: an unset env var is `503` for every request, never a
+     skipped check (deliberately stricter than this route's own `401` for a present-but-wrong
+     credential, so "not configured yet" is distinguishable from "wrong secret" without
+     leaking which). This authenticates WHO may call the endpoint — it says nothing about
+     whether the email content is genuine.
+  2. **Cryptographic DKIM verification** of the message content itself
+     (`src/lib/airbnb-webhook-dkim.ts`, RFC 6376, using only Node's built-in `crypto`/`dns`
+     — no new dependency) — proves the message bytes were actually signed by Airbnb's own
+     private key. **This webhook deliberately does NOT reuse `airbnb-email-auth.ts`'s
+     existing `Authentication-Results`/`Received-SPF`/`DKIM-Signature: d=` header-trust logic
+     for this purpose** — that logic is safe for the IMAP cron only because those headers
+     are added by Cedric's OWN mailbox provider (Titan) upon receiving the message, a hop
+     this webhook has no equivalent of; an arbitrary HTTP caller could stuff any header text
+     it likes into a request body, so trusting it here would be exactly the "blindly trust
+     arbitrary Authentication-Results headers supplied inside an email" mistake the task
+     explicitly warned against. A new `"webhook_dkim"` mode was added to the existing
+     `AirbnbSyncMode` union (`airbnb-email-auth.ts`) and `AirbnbSyncMessageInput` gained two
+     optional fields (`dkimVerified`, `dkimAlignedDomain`, `airbnb-email-sync.ts`) so the
+     webhook's own pre-computed DKIM verdict flows through the SAME authenticity gate inside
+     `processAirbnbSyncMessage` — additive only, `direct`/`forwarded` mode behavior and every
+     existing DEC-049 test is unchanged.
+  - **DKIM verifier scope (documented, fail-closed on anything outside it):** only
+    `a=rsa-sha256` (RSA-SHA1 rejected as deprecated/weak) and `c=relaxed/relaxed`
+    canonicalization are implemented; `simple` header/body canonicalization is valid DKIM but
+    NOT implemented — a signature requesting it is treated as unverifiable, not forged. A
+    signature carrying `l=` (body-length limit) is rejected outright (a known vector for
+    appending unsigned content after the signed prefix). Verification target selection
+    (`airbnb-webhook-adapter.ts`): the top-level message if IT carries a `DKIM-Signature`
+    header, else an attached `message/rfc822` part (a true forward-as-attachment) if one
+    exists, else `null` — a structured-JSON-only payload or an inline/quote-style forward (no
+    preserved original, no attachment) has NO bytes to verify and is always
+    `untrusted_source`, same outcome as a failed DKIM check.
+  - **Documented limitation, to resolve when the provider is chosen:** DKIM verification
+    needs byte-exact original message bytes. A provider that re-serializes the message (CRLF
+    normalization, header reflow, re-encoding a `message/rfc822` part) will make genuinely
+    authentic Airbnb mail fail verification. When the provider is chosen, confirm it delivers
+    raw MIME unmodified (as the whole body, or as `{ "raw": "<base64>" }`) — this is a
+    provider-configuration concern this module cannot work around. Until then, forwarded mail
+    that cannot be cryptographically verified is always recorded `untrusted_source` via the
+    existing DEC-049 path and never creates/modifies a `GuestStay` — never silently trusted.
+- **No PII in logs or responses**: the route logs/returns only `outcome`/`classification`/
+  `skippedAlreadyProcessed`/`needsReview` — never a guest name, email, phone, subject, body,
+  confirmation code, or secret; an internal error is never echoed back or logged verbatim
+  (mirrors the existing cron route's `safeErrInfo()` convention — name/code only).
+- **Tests** (all synthetic data): `airbnb-webhook-dkim.test.ts` (valid signature, tampered
+  body/header, rsa-sha1/`simple`/`l=`/non-aligned-domain rejected before any DNS call, DNS
+  failure, missing signature, revoked key, multiple signatures with one valid), `
+  airbnb-webhook-adapter.test.ts` (raw MIME, JSON `raw`, structured JSON, html→text fallback,
+  oversized/malformed/unsupported-content-type rejection), `airbnb-webhook-auth.test.ts`
+  (missing/wrong/correct bearer, correct/stale/tampered HMAC signature, fail-closed on unset
+  secret), `airbnb-inbound-webhook-dedup.test.ts` (exact redelivery, webhook+cron-style
+  overlap, changed-Message-ID redelivery — all converge to one `GuestStay`), and the route's
+  own test (auth status codes, size limit, content-type handling, no-PII response/log
+  assertions, internal-error-message suppression).
+
+### Reason
+
+The Owner's forwarding plan needs a receiving endpoint before any inbound provider can be
+wired up, and the provider choice itself is explicitly out of scope for this task. Building
+the provider-neutral parsing/auth/reuse layer now, with a documented DKIM-fidelity
+limitation, lets the provider decision happen later without reopening this code — only the
+adapter would gain a provider-specific branch, and only env vars need to be added in Vercel.
+
+### Implications
+
+- **New env var the Owner must add in Vercel before this route can do anything**:
+  `AIRBNB_INBOUND_WEBHOOK_SECRET` (no value recorded here or anywhere in this repo). Until
+  it is set, every request to this route is `503` — the route is inert by construction.
+- **Not wired into any provider** — no Resend/Postmark/Cloudflare configuration exists
+  anywhere in this repo; this PR adds the receiving endpoint only.
+- The daily IMAP cron (`sync-airbnb-emails`, DEC-054) is completely unchanged — same
+  schedule, same code, same behavior. It remains the backup path once the webhook is wired to
+  a real provider, not a replacement.
+- A structured-JSON-only webhook payload (no raw MIME) can never be cryptographically
+  verified and will always be recorded `untrusted_source` — see the documented limitation
+  above. Whoever configures the provider must ensure it delivers raw MIME.
+- See `docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §8's addendum and
+  `docs/HIL_PROJECT_STATUS.md` for the current-state summary.
+
+### Supersedes
+
+None — additive. Extends DEC-049 (Airbnb email enrichment) and DEC-054 (cron schedule)
+without changing either's decided behavior.

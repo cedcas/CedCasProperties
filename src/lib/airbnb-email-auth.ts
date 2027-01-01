@@ -32,6 +32,19 @@
  *     infrastructure may strip it), since the forwarder's own authenticated identity is
  *     the actual trust boundary in this mode.
  *
+ * `webhook_dkim` (added for the provider-neutral inbound webhook,
+ * `src/app/api/webhooks/airbnb-email/route.ts`): the message arrived over HTTP, not
+ * IMAP, so there is no receiving-MTA-added `Authentication-Results` this module can
+ * trust the way `direct`/`forwarded` do (an arbitrary HTTP caller could stuff any header
+ * text it likes into the body). Instead, the CALLER has already cryptographically
+ * verified the message's Airbnb DKIM signature (`src/lib/airbnb-webhook-dkim.ts`,
+ * against Airbnb's own DNS-published key) before reaching this function, and passes the
+ * result in as `dkimVerified`/`dkimAlignedDomain`. This mode ignores every header field
+ * on `AirbnbEmailAuthInput` (`authenticationResults`, `receivedSpf`,
+ * `dkimSignatureDomains`, `fromAddress`, `returnPath`) — trusting any of those for this
+ * mode would be exactly the "blindly trust arbitrary headers supplied inside an email"
+ * mistake this design avoids.
+ *
  * ── "Topmost" Authentication-Results (review fix — no longer a documented simplification) ──
  *
  * Only the Authentication-Results header(s) added by the actual receiving server are
@@ -46,10 +59,15 @@
  * than one is present.
  */
 
-export type AirbnbSyncMode = "direct" | "forwarded";
+export type AirbnbSyncMode = "direct" | "forwarded" | "webhook_dkim";
 
 export interface AirbnbEmailAuthInput {
   mode: AirbnbSyncMode;
+  /** `webhook_dkim` mode only: whether the caller's own cryptographic DKIM check
+   *  (`src/lib/airbnb-webhook-dkim.ts`) passed. Ignored for every other mode. */
+  dkimVerified?: boolean;
+  /** `webhook_dkim` mode only: the `d=` domain of the verified signature, if any. */
+  dkimAlignedDomain?: string | null;
   /** Raw `From:` header value as received by our mailbox (may include a display name). */
   fromAddress: string | null;
   /** Raw `Return-Path:` header value, if present. */
@@ -173,6 +191,13 @@ function aggregateAuthenticationResults(lines: string[]): AuthAggregate {
  * trusts `From:` alone — see the mode-specific rules in this file's header comment.
  */
 export function evaluateAirbnbEmailAuthenticity(input: AirbnbEmailAuthInput): AirbnbEmailAuthVerdict {
+  if (input.mode === "webhook_dkim") {
+    if (!input.dkimVerified || !input.dkimAlignedDomain || !isAirbnbDomain(input.dkimAlignedDomain)) {
+      return fail("DKIM signature did not cryptographically verify against an airbnb.com key.");
+    }
+    return { trusted: true };
+  }
+
   const agg = aggregateAuthenticationResults(topmostContiguousAuthenticationResults(input.authenticationResults));
 
   if (agg.dmarcFailLike) return fail("DMARC check failed on the receiving hop.");

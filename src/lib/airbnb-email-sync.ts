@@ -61,6 +61,9 @@ export interface AirbnbSyncMessageInput {
   receivedSpf: string[];
   dkimSignatureDomains: string[];
   originalFromAddress?: string | null;
+  /** `config.mode === "webhook_dkim"` only — see `src/lib/airbnb-email-auth.ts`. */
+  dkimVerified?: boolean;
+  dkimAlignedDomain?: string | null;
 }
 
 export interface AirbnbSyncMessageOutcome {
@@ -221,6 +224,8 @@ export async function processAirbnbSyncMessage(
     dkimSignatureDomains: message.dkimSignatureDomains,
     originalFromAddress: message.originalFromAddress,
     allowedForwarders: config.allowedForwarders,
+    dkimVerified: message.dkimVerified,
+    dkimAlignedDomain: message.dkimAlignedDomain,
   };
   const verdict = evaluateAirbnbEmailAuthenticity(authInput);
 
