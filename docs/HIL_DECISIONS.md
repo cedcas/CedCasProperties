@@ -3222,3 +3222,101 @@ cron's lookback window, and a real parsing bug) combined to produce the same sym
 
 None — additive. Extends DEC-050 (Payroll Phase 1) and DEC-049 (Airbnb email enrichment)
 without changing either's existing behavior for data that was already correct.
+
+## DEC-052 — GuestStay guest-name normalizer, applied on every write path, plus a payroll backfill name extension
+
+Date: 2027-01-01
+Status: Implemented on branch `fix/gueststay-names-010127` (from `origin/dev` at `1005aa8`).
+No migration — normalization changes only the `guestFirstName`/`guestLastName` column values
+and the payroll backfill's planning logic; no schema change.
+Area: Website (UGSR / admin reporting)
+
+### Decision
+
+The Owner found an upcoming Airbnb stay with no guest name at all (its confirmation email
+predates the registry, 2026-12-26, and is older than the email sync's 30-day lookback), plus
+two stored names needing a format fix: `"NiÑA Maranan"` (should be `"Niña Maranan"`) and
+`"Jesh (She/Her)"` wrapped in invisible U+2068/U+2069 bidi-isolate characters. Fixes:
+
+- **A single shared normalizer**, `normalizeGuestName()`/`normalizeGuestNamePair()`/
+  `splitGuestName()` (`src/lib/guest-name.ts`, pure, no Prisma/I/O — same posture as
+  `guest-stay.ts`). Rules, applied in order: (1) strip invisible/bidi control characters
+  (U+200B–U+200F, U+202A–U+202E, U+2060, U+2066–U+2069, U+FEFF) and collapse all whitespace
+  (JS's `\s` already matches NBSP and other Unicode space separators) to single spaces,
+  trimmed — empty result → `null`; (2) remove a trailing, slash-separated, pronoun-only
+  parenthetical, case-insensitive (`"(She/Her)"`, `"(he/him)"`, `"(they/them)"`,
+  `"(she/they)"` — a single word or a non-trailing parenthetical is never touched); (3)
+  proper-case each word via `toLocaleLowerCase()` (no locale argument) then uppercase the
+  first letter — Unicode-aware, so `"NiÑA"` → `"Niña"`; (4) hyphenated/apostrophe
+  (`'`/`’`) names capitalize each part (`"mary-ann"` → `"Mary-Ann"`, `"o'neil"` →
+  `"O'Neil"`); (5) Filipino particles (`de`, `dela`, `del`, `delos`, `la`, `sta`/`sta.`,
+  `sto`/`sto.`) are always capitalized regardless of position — `"De La"` falls out of `de`
+  and `la` each matching independently, no two-word special case needed; (6) connectors
+  (`et`, `and`, `y`) are lowercased when NOT the first word (`"Cristina Et Alain Castro"` →
+  `"Cristina et Alain Castro"`); (7) a single initial (with or without a trailing period)
+  keeps its case and period (`"Arki A."` stays `"Arki A."`, `"nikki f"` → `"Nikki F"`).
+  Idempotent by construction (re-running produces no further change) — verified by a direct
+  test, not just inferred.
+- **`splitGuestName()` moved from `guest-stay.ts` to `guest-name.ts`** (re-exported from
+  `guest-stay.ts` unchanged for every existing import) so `normalizeGuestNamePair()` can
+  re-split a normalized joined full name without a circular import. `normalizeGuestNamePair()`
+  joins first+last, normalizes the single string, then re-splits — so a particle/connector at
+  the first/last boundary is handled by the same word-level rules as any other position — but
+  normalizes each side independently when only one of the two is present, so a lone last name
+  is never relocated into the first-name slot by the join+split convention.
+- **Applied on every GuestStay write path that stores a name:** the HIL booking sync
+  (`planGuestStayFromBooking`, `src/lib/guest-stay.ts` — normalizes `Booking.guestName` before
+  splitting; `Booking.guestName` itself is left untouched, it is not this registry's to
+  rewrite), the Airbnb email name extractor (`splitName`, `src/lib/airbnb-email.ts` — an
+  ALL-CAPS body headline like `"GUEST A AGREED TO CHANGE THEIR RESERVATION"` is now normalized
+  to `"Guest A"` rather than stored shouting), the admin edit form
+  (`planAdminGuestDetailsUpdate`, `src/lib/guest-stay-admin.ts` — every save opportunistically
+  re-normalizes the full current name pair, not just a field the admin actually touched that
+  call, since the route always rewrites the whole contact-field set anyway) and the admin
+  manual-create form (`planManualGuestStayCreate`), and the payroll backfill's per-stay
+  `guestName` input (`src/lib/payroll/backfill.ts`). The Airbnb iCal sync
+  (`planGuestStayFromExternalEvent`) never writes a guest name at all — iCal carries no guest
+  identity (DEC-045 Phase 2) — so it needed no change.
+- **Payroll backfill route extended** (`POST /api/admin/reports/payroll/backfill`, same
+  dry-run/apply/`planHash`/`APPLY-PAYROLL-BACKFILL` confirm-string pattern — the confirm string
+  is unchanged, no strong reason to break an already-reviewed safety contract for an additive
+  flag): a new top-level `normalizeGuestNames` boolean, **default `true`** so the existing
+  payload shape gets the fix with no caller change. When enabled:
+  - **Universal normalize pass** (`planGuestNameNormalization()`): every non-merged GuestStay
+    row, every channel (hil/airbnb/manual), gets a normalized-name diff check regardless of
+    whether it's referenced in the request — status (including `cancelled`/`needs_review`) is
+    reported, never a reason to skip. Only the name columns are written; provenance/
+    completeness are untouched (normalization changes formatting only, never the underlying
+    source/verified fact).
+  - **Fill empty names / guest count**: a matched Airbnb row (by `externalReservationCode`)
+    with both first/last name empty gets them filled from the payload's (already-normalized)
+    `guestName`; an empty `guestCount` is filled the same way, independently. A non-empty
+    existing name that disagrees with the payload (case-insensitive) is reported in a new
+    `airbnbNameMismatch` list and **never written**.
+  - Every planned name change (normalize, fill, and anything that changes `data`) is included
+    in the `planHash`, binding apply to the reviewed plan — idempotent: a second dry run after
+    apply plans nothing.
+  - `GET`'s diagnostic gained `emptyNameCount`/`unnormalizedNameCount` (counts only).
+
+### Reason
+
+A name normalizer belongs in exactly one pure module, reused everywhere a name is written,
+rather than a per-call-site ad hoc fix — the two concrete bugs found (ALL-CAPS/mis-cased
+names, an invisible-character-wrapped pronoun suffix) are both formatting defects the same
+rule set closes, and the payroll backfill is the Owner's existing tool for reconciling the
+registry against his caretaker sheet, so the empty-name gap belongs there rather than a new
+route.
+
+### Implications
+
+- No schema change — `guestFirstName`/`guestLastName` are existing columns; the normalizer
+  only changes what gets written into them.
+- The Airbnb iCal sync path (`planGuestStayFromExternalEvent`, `guest-stay-sync.ts`) is
+  unaffected — confirmed by reading it: it never sets a guest name field at all.
+- `fieldProvenance`'s `verified`/`source` metadata is never altered by normalization alone —
+  only by an actual admin edit or automated enrichment fact, exactly as before.
+
+### Supersedes
+
+None — additive. Extends DEC-045 (UGSR), DEC-049 (Airbnb email enrichment), DEC-050/DEC-051
+(Payroll) without changing any of their decided behavior for data that was already correct.

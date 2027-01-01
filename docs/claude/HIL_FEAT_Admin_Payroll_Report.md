@@ -7,6 +7,9 @@
 > `__payroll` provenance sidecar for the real booked-on date and listing title, a new
 > admin-only payroll backfill route, and including a direct Booking with no GuestStay
 > projection. See [DEC-051](../HIL_DECISIONS.md) and §2/§9/§10 below.
+> **DEC-052 (same date):** the backfill route gained a `normalizeGuestNames` option (default
+> `true`) that normalizes every stored guest name registry-wide and fills an empty name/guest
+> count on a matched Airbnb row from the payload — see §10's update below.
 
 ## 1. What this delivers
 
@@ -269,3 +272,29 @@ against `checkIn`). The two never double-count the same Booking.
 **A saved draft run is a snapshot** — after running this backfill (or after a fresh email
 sync), any run whose window the changed/created stays touch must be **regenerated** from the
 Payroll page to pick up the new values. A **locked** run is never rewritten retroactively.
+
+### Guest-name normalization and empty-name fill (DEC-052, Jan 2027)
+
+A new top-level request field, `normalizeGuestNames` (boolean, **default `true`**), extends
+the same route without changing the confirm string or the dry-run/apply/`planHash` contract:
+
+- **Universal normalize pass** (`planGuestNameNormalization()`, `src/lib/payroll/backfill.ts`):
+  every non-merged `GuestStay` row — any channel, any status, including `cancelled`/
+  `needs_review` — gets checked against `normalizeGuestNamePair()` (`src/lib/guest-name.ts`,
+  DEC-052) regardless of whether it's referenced in the request. A row whose normalized name
+  differs from what's stored gets a planned update (`nameNormalize` in the response: before/
+  after, channel, status, confirmation code). Only the name columns are written — provenance is
+  untouched, since normalization changes formatting only, never the source/verified fact.
+- **Fill empty names/guest count on a matched Airbnb row:** if a code-matched existing row's
+  first AND last name are both empty, they're filled from the payload's (already-normalized)
+  `guestName` (`nameFilled: true` on the `airbnbEnrich` item). An empty `guestCount` is filled
+  the same way, independently (`countFilled: true`). A non-empty existing name that disagrees
+  with the payload (case-insensitive) is **never overwritten** — reported instead in a new
+  `airbnbNameMismatch` list (`stayIndex`, `existingId`, `existingName`, `payloadName`) and
+  flagged `nameMismatch: true` on the corresponding `airbnbEnrich`/`airbnbSkip` item.
+- Every planned name write (normalize or fill) is included in the `planHash`, so apply is
+  bound to the reviewed plan exactly like every other field this route writes; a second dry
+  run after apply plans nothing (idempotent).
+- `normalizeGuestNames: false` disables both the universal pass and the fill/mismatch checks,
+  leaving the pre-existing code/dates/booked-on/listing/status behavior unaffected either way.
+- `GET`'s diagnostic gained `emptyNameCount`/`unnormalizedNameCount` (counts only, no names).

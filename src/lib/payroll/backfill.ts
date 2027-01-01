@@ -22,13 +22,13 @@
 import { createHash } from "node:crypto";
 import { toUtcMidnight } from "@/lib/dates";
 import { mapListingTitleToPropertySlug } from "@/lib/airbnb-email";
+import { normalizeGuestName, normalizeGuestNamePair, splitGuestName } from "@/lib/guest-name";
 import {
   computeDataCompleteness,
   parseFieldProvenance,
   planGuestStayFromBooking,
   readPayrollProvenanceMeta,
   serializeFieldProvenance,
-  splitGuestName,
   type BookingForGuestStay,
   type DataCompleteness,
   type FieldProvenanceMap,
@@ -58,6 +58,7 @@ const ALLOWED_TOP_KEYS = new Set([
   "includeMissingDirectBookings",
   "directBookingFrom",
   "directBookingTo",
+  "normalizeGuestNames",
   "confirm",
   "planHash",
 ]);
@@ -111,6 +112,11 @@ export interface ValidatedPayrollBackfillRequest {
   includeMissingDirectBookings: boolean;
   directBookingFrom: Date | null;
   directBookingTo: Date | null;
+  /** Default `true` — see the module header. `false` disables both the universal name-
+   *  normalization pass and the fill-empty-name/guest-count/mismatch checks on a matched
+   *  Airbnb row, leaving the pre-existing code/dates/booked-on/listing/status behavior
+   *  unaffected either way. */
+  normalizeGuestNames: boolean;
   confirm: string | null;
   planHash: string | null;
 }
@@ -143,6 +149,12 @@ export function validatePayrollBackfillRequest(
     throw new PayrollBackfillValidationError("includeMissingDirectBookings must be a boolean.");
   }
   const includeMissingDirectBookings = includeRaw === undefined ? true : includeRaw;
+
+  const normalizeGuestNamesRaw = raw.normalizeGuestNames;
+  if (normalizeGuestNamesRaw !== undefined && typeof normalizeGuestNamesRaw !== "boolean") {
+    throw new PayrollBackfillValidationError("normalizeGuestNames must be a boolean.");
+  }
+  const normalizeGuestNames = normalizeGuestNamesRaw === undefined ? true : normalizeGuestNamesRaw;
 
   function parseOptionalDateField(key: "directBookingFrom" | "directBookingTo"): Date | null {
     const v = (raw as Record<string, unknown>)[key];
@@ -208,6 +220,12 @@ export function validatePayrollBackfillRequest(
     if (typeof guestNameRaw !== "string" || !guestNameRaw.trim() || guestNameRaw.length > MAX_TEXT_LENGTH) {
       throw new PayrollBackfillValidationError(`stays[${stayIndex}]: guestName is required (max ${MAX_TEXT_LENGTH} chars).`);
     }
+    // DEC-052: normalize before splitting, so a pasted caretaker-sheet name (any casing,
+    // stray invisible characters, a pronoun suffix) lands in the registry proper-cased.
+    const normalizedGuestName = normalizeGuestName(guestNameRaw);
+    if (!normalizedGuestName) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: guestName is required (max ${MAX_TEXT_LENGTH} chars).`);
+    }
 
     const listingRaw = item.listing;
     if (listingRaw !== undefined && (typeof listingRaw !== "string" || listingRaw.length > MAX_TEXT_LENGTH)) {
@@ -252,7 +270,7 @@ export function validatePayrollBackfillRequest(
       );
     }
 
-    const { first, last } = splitGuestName(guestNameRaw);
+    const { first, last } = splitGuestName(normalizedGuestName);
 
     return {
       kind: "airbnb",
@@ -275,6 +293,7 @@ export function validatePayrollBackfillRequest(
     includeMissingDirectBookings,
     directBookingFrom,
     directBookingTo,
+    normalizeGuestNames,
     confirm: typeof raw.confirm === "string" ? raw.confirm : null,
     planHash: typeof raw.planHash === "string" ? raw.planHash : null,
   };
@@ -329,6 +348,13 @@ export interface AirbnbEnrichItem {
   existingStatus: string;
   dateMismatch: boolean;
   statusFixed: boolean;
+  /** DEC-052: the row's first/last name was empty and got filled from the payload's guestName. */
+  nameFilled: boolean;
+  /** DEC-052: the row's guestCount was empty and got filled from the payload's guestCount. */
+  countFilled: boolean;
+  /** DEC-052: the row already had a non-empty name that disagrees with the payload's —
+   *  reported, never written. */
+  nameMismatch: boolean;
   data: Record<string, unknown>;
 }
 
@@ -338,6 +364,9 @@ export interface AirbnbSkipItem {
   existingId: number;
   existingStatus: string;
   cancelledExisting: boolean;
+  /** DEC-052: same meaning as on AirbnbEnrichItem — a skip can still carry a reportable
+   *  name mismatch even though nothing else needed a write. */
+  nameMismatch: boolean;
 }
 
 export interface AirbnbConflictItem {
@@ -362,11 +391,82 @@ export interface DirectBookingInvalidItem {
   reason: string;
 }
 
+// ── Universal guest-name normalization pass (DEC-052) ───────────────────────────────────────
+//
+// Separate from the stays[]-driven reconciliation above: this walks EVERY non-merged
+// GuestStay row (all channels — hil/airbnb/manual), regardless of whether it's referenced in
+// the request, and plans a write wherever normalizing the stored first/last name would change
+// it. Only the name columns are written — no provenance/completeness recompute, since
+// normalization changes formatting only, never the underlying source/verification facts.
+
+export interface NameNormalizeCandidateRow {
+  id: number;
+  guestFirstName: string | null;
+  guestLastName: string | null;
+  sourceChannel: string;
+  externalReservationCode: string | null;
+  bookingId: number | null;
+  reservationStatus: string;
+}
+
+export interface NameNormalizeItem {
+  guestStayId: number;
+  confirmationCode: string | null;
+  channel: string;
+  status: string;
+  before: { guestFirstName: string | null; guestLastName: string | null };
+  after: { guestFirstName: string | null; guestLastName: string | null };
+  data: { guestFirstName: string | null; guestLastName: string | null; lastSyncedFromSourceAt: Date };
+}
+
+function confirmationCodeForNormalizeRow(row: NameNormalizeCandidateRow): string | null {
+  if (row.bookingId !== null) return `Booking #${row.bookingId}`;
+  return row.externalReservationCode ?? null;
+}
+
+/**
+ * Plans a name-only update for every row whose normalized name differs from what's stored.
+ * Reports every row's status/channel/confirmation code for the dry-run display even though
+ * only the name columns are ever written. Idempotent: re-running against already-normalized
+ * data plans nothing (normalizeGuestNamePair is idempotent — see guest-name.ts).
+ */
+export function planGuestNameNormalization(
+  rows: NameNormalizeCandidateRow[],
+  now: Date = new Date()
+): NameNormalizeItem[] {
+  const items: NameNormalizeItem[] = [];
+  for (const row of rows) {
+    const { firstName, lastName } = normalizeGuestNamePair(row.guestFirstName, row.guestLastName);
+    if (firstName === row.guestFirstName && lastName === row.guestLastName) continue;
+    items.push({
+      guestStayId: row.id,
+      confirmationCode: confirmationCodeForNormalizeRow(row),
+      channel: row.sourceChannel,
+      status: row.reservationStatus,
+      before: { guestFirstName: row.guestFirstName, guestLastName: row.guestLastName },
+      after: { guestFirstName: firstName, guestLastName: lastName },
+      data: { guestFirstName: firstName, guestLastName: lastName, lastSyncedFromSourceAt: now },
+    });
+  }
+  return items;
+}
+
+// ── Airbnb name mismatch reporting (DEC-052) ────────────────────────────────────────────────
+
+export interface AirbnbNameMismatchItem {
+  stayIndex: number;
+  existingId: number;
+  existingName: { guestFirstName: string | null; guestLastName: string | null };
+  payloadName: { guestFirstName: string | null; guestLastName: string | null };
+}
+
 export interface PayrollBackfillPlan {
   airbnbCreate: AirbnbCreateItem[];
   airbnbEnrich: AirbnbEnrichItem[];
   airbnbSkip: AirbnbSkipItem[];
   airbnbConflict: AirbnbConflictItem[];
+  airbnbNameMismatch: AirbnbNameMismatchItem[];
+  nameNormalize: NameNormalizeItem[];
   directBookingCreate: DirectBookingCreateItem[];
   directBookingSkip: DirectBookingSkipItem[];
   directBookingInvalid: DirectBookingInvalidItem[];
@@ -390,6 +490,14 @@ export interface PayrollBackfillPlanInput {
    *  skips the query entirely in that case). */
   missingDirectBookingCandidates: { bookingId: number; booking: BookingForGuestStay }[];
   includeMissingDirectBookings: boolean;
+  /** Default `true`. When `true`, every non-merged GuestStay row is loaded by the caller into
+   *  `nameNormalizeCandidates`, and a matched Airbnb row additionally gets the fill-empty-
+   *  name/guest-count/mismatch checks below. `false` disables both and leaves
+   *  `nameNormalizeCandidates` ignored (the caller should pass `[]` to skip the query). */
+  normalizeGuestNames: boolean;
+  /** Every non-merged GuestStay row, loaded by the caller — only consulted when
+   *  `normalizeGuestNames` is true. */
+  nameNormalizeCandidates: NameNormalizeCandidateRow[];
   actorId: number;
   now?: Date;
 }
@@ -517,6 +625,11 @@ function buildAirbnbCreateItem(stay: ValidatedAirbnbStay, actorId: number, now: 
   };
 }
 
+/** `true` when both fields are null/absent — "no name on file at all." */
+function isBlankName(first: string | null, last: string | null): boolean {
+  return (first === null || first === "") && (last === null || last === "");
+}
+
 /**
  * Builds the enrich (or skip/report) item for a matched existing row — see this module's
  * header comment for the exact rules. Never changes `reservationStatus` except the one
@@ -526,10 +639,20 @@ function buildAirbnbMatchItem(
   stay: ValidatedAirbnbStay,
   existing: PayrollBackfillAirbnbCandidateRow,
   actorId: number,
-  now: Date
-): AirbnbEnrichItem | AirbnbSkipItem {
+  now: Date,
+  normalizeGuestNames: boolean
+): { item: AirbnbEnrichItem | AirbnbSkipItem; mismatch?: AirbnbNameMismatchItem } {
   if (existing.reservationStatus === "cancelled") {
-    return { type: "skip", stayIndex: stay.stayIndex, existingId: existing.id, existingStatus: "cancelled", cancelledExisting: true };
+    return {
+      item: {
+        type: "skip",
+        stayIndex: stay.stayIndex,
+        existingId: existing.id,
+        existingStatus: "cancelled",
+        cancelledExisting: true,
+        nameMismatch: false,
+      },
+    };
   }
 
   const nowIso = now.toISOString();
@@ -586,23 +709,70 @@ function buildAirbnbMatchItem(
     needsWrite = true;
   }
 
+  // DEC-052: fill an empty name/guest count from the payload, or report a mismatch against a
+  // non-empty existing name — never overwrite a non-empty name.
+  let nameFilled = false;
+  let countFilled = false;
+  let mismatch: AirbnbNameMismatchItem | undefined;
+  if (normalizeGuestNames) {
+    const payloadHasName = stay.guestFirstName !== null || stay.guestLastName !== null;
+    if (isBlankName(existing.guestFirstName, existing.guestLastName)) {
+      if (payloadHasName) {
+        data.guestFirstName = stay.guestFirstName;
+        data.guestLastName = stay.guestLastName;
+        nextProvenance.guestFirstName = verifiedEntry;
+        nextProvenance.guestLastName = verifiedEntry;
+        nameFilled = true;
+        needsWrite = true;
+      }
+    } else if (payloadHasName) {
+      // Both sides already normalized (the existing row via this same pass/pipeline, the
+      // payload at request-validation time) — compare case-insensitively as a defensive
+      // second check, never written either way.
+      const existingFull = `${existing.guestFirstName ?? ""} ${existing.guestLastName ?? ""}`.trim().toLowerCase();
+      const payloadFull = `${stay.guestFirstName ?? ""} ${stay.guestLastName ?? ""}`.trim().toLowerCase();
+      if (existingFull !== payloadFull) {
+        mismatch = {
+          stayIndex: stay.stayIndex,
+          existingId: existing.id,
+          existingName: { guestFirstName: existing.guestFirstName, guestLastName: existing.guestLastName },
+          payloadName: { guestFirstName: stay.guestFirstName, guestLastName: stay.guestLastName },
+        };
+      }
+    }
+
+    if ((existing.guestCount === null || existing.guestCount === undefined) && stay.guestCount !== null) {
+      data.guestCount = stay.guestCount;
+      nextProvenance.guestCount = verifiedEntry;
+      countFilled = true;
+      needsWrite = true;
+    }
+  }
+
   if (!needsWrite) {
     return {
-      type: "skip",
-      stayIndex: stay.stayIndex,
-      existingId: existing.id,
-      existingStatus: existing.reservationStatus,
-      cancelledExisting: false,
+      item: {
+        type: "skip",
+        stayIndex: stay.stayIndex,
+        existingId: existing.id,
+        existingStatus: existing.reservationStatus,
+        cancelledExisting: false,
+        nameMismatch: mismatch !== undefined,
+      },
+      mismatch,
     };
   }
 
+  const effectiveFirstName = (data.guestFirstName as string | null | undefined) ?? existing.guestFirstName;
+  const effectiveLastName = (data.guestLastName as string | null | undefined) ?? existing.guestLastName;
+  const effectiveGuestCount = (data.guestCount as number | null | undefined) ?? existing.guestCount;
   const hasReservationCode = !isBlankCode(existing.externalReservationCode) || "externalReservationCode" in data;
   data.dataCompletenessStatus = computeDataCompleteness({
-    guestFirstName: existing.guestFirstName,
-    guestLastName: existing.guestLastName,
+    guestFirstName: effectiveFirstName,
+    guestLastName: effectiveLastName,
     guestPhone: existing.guestPhone,
     guestEmail: existing.guestEmail,
-    guestCount: existing.guestCount,
+    guestCount: effectiveGuestCount,
     hasReservationCode,
   });
   const mergedProvenance = {
@@ -613,13 +783,19 @@ function buildAirbnbMatchItem(
   data.lastSyncedFromSourceAt = now;
 
   return {
-    type: "enrich",
-    stayIndex: stay.stayIndex,
-    existingId: existing.id,
-    existingStatus: existing.reservationStatus,
-    dateMismatch,
-    statusFixed,
-    data,
+    item: {
+      type: "enrich",
+      stayIndex: stay.stayIndex,
+      existingId: existing.id,
+      existingStatus: existing.reservationStatus,
+      dateMismatch,
+      statusFixed,
+      nameFilled,
+      countFilled,
+      nameMismatch: mismatch !== undefined,
+      data,
+    },
+    mismatch,
   };
 }
 
@@ -666,6 +842,7 @@ function computeBackfillPlanHash(plan: {
   airbnbCreate: AirbnbCreateItem[];
   airbnbEnrich: AirbnbEnrichItem[];
   directBookingCreate: DirectBookingCreateItem[];
+  nameNormalize: NameNormalizeItem[];
 }): string {
   const entries = [
     ...plan.airbnbCreate.map((i) => ({
@@ -681,6 +858,11 @@ function computeBackfillPlanHash(plan: {
     ...plan.directBookingCreate.map((i) => ({
       action: "directBookingCreate",
       key: `booking:${i.bookingId}`,
+      data: stripTimestamps(i.data as unknown as Record<string, unknown>),
+    })),
+    ...plan.nameNormalize.map((i) => ({
+      action: "nameNormalize",
+      key: `existing:${i.guestStayId}`,
       data: stripTimestamps(i.data as unknown as Record<string, unknown>),
     })),
   ].sort((a, b) => (a.action === b.action ? a.key.localeCompare(b.key) : a.action.localeCompare(b.action)));
@@ -722,6 +904,7 @@ export function planPayrollBackfill(input: PayrollBackfillPlanInput): PayrollBac
   const airbnbEnrich: AirbnbEnrichItem[] = [];
   const airbnbSkip: AirbnbSkipItem[] = [];
   const airbnbConflict: AirbnbConflictItem[] = [];
+  const airbnbNameMismatch: AirbnbNameMismatchItem[] = [];
 
   const byIndex = new Map(airbnbStays.map((s) => [s.stayIndex, s]));
   for (const r of resolved) {
@@ -743,10 +926,14 @@ export function planPayrollBackfill(input: PayrollBackfillPlanInput): PayrollBac
       airbnbCreate.push(buildAirbnbCreateItem(stay, input.actorId, now));
       continue;
     }
-    const item = buildAirbnbMatchItem(stay, r.candidate, input.actorId, now);
+    const { item, mismatch } = buildAirbnbMatchItem(stay, r.candidate, input.actorId, now, input.normalizeGuestNames);
     if (item.type === "skip") airbnbSkip.push(item);
     else airbnbEnrich.push(item);
+    if (mismatch) airbnbNameMismatch.push(mismatch);
   }
+
+  // ── Universal guest-name normalization pass (DEC-052) ───────────────────────
+  const nameNormalize = input.normalizeGuestNames ? planGuestNameNormalization(input.nameNormalizeCandidates, now) : [];
 
   // ── Direct HIL bookings ────────────────────────────────────────────────────
   const directBookingCreate: DirectBookingCreateItem[] = [];
@@ -789,9 +976,11 @@ export function planPayrollBackfill(input: PayrollBackfillPlanInput): PayrollBac
     airbnbEnrich,
     airbnbSkip,
     airbnbConflict,
+    airbnbNameMismatch,
+    nameNormalize,
     directBookingCreate,
     directBookingSkip,
     directBookingInvalid,
-    planHash: computeBackfillPlanHash({ airbnbCreate, airbnbEnrich, directBookingCreate }),
+    planHash: computeBackfillPlanHash({ airbnbCreate, airbnbEnrich, directBookingCreate, nameNormalize }),
   };
 }

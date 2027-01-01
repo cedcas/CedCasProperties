@@ -3,11 +3,13 @@ import { checkPermission, permissionDenied } from "@/lib/admin-permissions";
 import { getIpFromRequest, logAction } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import type { BookingForGuestStay } from "@/lib/guest-stay";
+import { normalizeGuestNamePair } from "@/lib/guest-name";
 import {
   PAYROLL_BACKFILL_CONFIRM,
   PayrollBackfillValidationError,
   planPayrollBackfill,
   validatePayrollBackfillRequest,
+  type NameNormalizeCandidateRow,
   type PayrollBackfillAirbnbCandidateRow,
   type PayrollBackfillBookingRow,
   type ValidatedDirectStay,
@@ -42,9 +44,17 @@ import {
  *   { "stays": [ { "confirmationCode": "HM00000001", "bookingDate": "2026-12-06",
  *       "startDate": "2026-12-10", "endDate": "2026-12-11", "guestName": "Guest A",
  *       "listing": "Cozy 1BR Haven | Solar Power•Netflix•Wi-Fi•5 Pax", "guestCount": 2 } ],
- *     "includeMissingDirectBookings": true }
- * Returns the plan (airbnbCreate/airbnbEnrich/airbnbSkip/airbnbConflict/directBookingCreate/
- * directBookingSkip/directBookingInvalid), counts, and `planHash` — writes nothing.
+ *     "includeMissingDirectBookings": true, "normalizeGuestNames": true }
+ * `normalizeGuestNames` defaults to `true` (DEC-052) — when enabled, every non-merged
+ * GuestStay row (all channels) gets a name-normalization check (`nameNormalize` in the
+ * response), and a matched Airbnb row additionally gets an empty-name/guest-count fill from
+ * the payload, or a reported (never-written) mismatch against a non-empty existing name
+ * (`nameFilled`/`countFilled`/`nameMismatch` on each `airbnbEnrich`/`airbnbSkip` item, plus
+ * the full `airbnbNameMismatch` list). `false` disables both and leaves the pre-existing
+ * code/dates/booked-on/listing/status behavior unaffected.
+ * Returns the plan (airbnbCreate/airbnbEnrich/airbnbSkip/airbnbConflict/airbnbNameMismatch/
+ * nameNormalize/directBookingCreate/directBookingSkip/directBookingInvalid), counts, and
+ * `planHash` — writes nothing.
  *
  * POST, apply: the same body plus
  *   { "confirm": "APPLY-PAYROLL-BACKFILL", "planHash": "<from the dry run>" }
@@ -88,6 +98,16 @@ const AIRBNB_CANDIDATE_SELECT = {
   fieldProvenance: true,
 } as const;
 
+const NAME_NORMALIZE_CANDIDATE_SELECT = {
+  id: true,
+  guestFirstName: true,
+  guestLastName: true,
+  sourceChannel: true,
+  externalReservationCode: true,
+  bookingId: true,
+  reservationStatus: true,
+} as const;
+
 type AdminGate = { response: NextResponse; actor: null } | { response: null; actor: { id: number; name: string } };
 
 /** Admin role only — rejects a manager even if they hold the `reports` permission. */
@@ -104,6 +124,15 @@ async function loadAirbnbCandidates(): Promise<PayrollBackfillAirbnbCandidateRow
   return prisma.guestStay.findMany({
     where: { sourceChannel: "airbnb", mergedIntoStayId: null },
     select: AIRBNB_CANDIDATE_SELECT,
+  });
+}
+
+/** Every non-merged GuestStay row (all channels) — only loaded when `normalizeGuestNames`. */
+async function loadNameNormalizeCandidates(enabled: boolean): Promise<NameNormalizeCandidateRow[]> {
+  if (!enabled) return [];
+  return prisma.guestStay.findMany({
+    where: { mergedIntoStayId: null },
+    select: NAME_NORMALIZE_CANDIDATE_SELECT,
   });
 }
 
@@ -158,7 +187,7 @@ export async function GET() {
   const gate = await requireAdmin();
   if (gate.response) return gate.response;
 
-  const [missingDirectBookings, flaggedAirbnbRows] = await Promise.all([
+  const [missingDirectBookings, flaggedAirbnbRows, nameCandidates] = await Promise.all([
     prisma.booking.findMany({
       where: { status: { in: ["pending", "confirmed"] }, guestStay: null },
       select: { id: true, checkIn: true, checkOut: true, status: true, property: { select: { slug: true } } },
@@ -172,7 +201,21 @@ export async function GET() {
       },
       select: { id: true, externalReservationCode: true, reservationStatus: true, checkInDate: true, checkOutDate: true },
     }),
+    loadNameNormalizeCandidates(true),
   ]);
+
+  let emptyNameCount = 0;
+  let unnormalizedNameCount = 0;
+  for (const row of nameCandidates) {
+    if (row.guestFirstName === null && row.guestLastName === null) {
+      emptyNameCount++;
+      continue;
+    }
+    const normalized = normalizeGuestNamePair(row.guestFirstName, row.guestLastName);
+    if (normalized.firstName !== row.guestFirstName || normalized.lastName !== row.guestLastName) {
+      unnormalizedNameCount++;
+    }
+  }
 
   return noStore(
     NextResponse.json({
@@ -190,6 +233,8 @@ export async function GET() {
         checkInDate: g.checkInDate,
         checkOutDate: g.checkOutDate,
       })),
+      emptyNameCount,
+      unnormalizedNameCount,
     })
   );
 }
@@ -227,7 +272,7 @@ export async function POST(req: NextRequest) {
     .filter((s): s is ValidatedDirectStay => s.kind === "direct")
     .map((s) => s.bookingId);
 
-  const [airbnbCandidates, bookingLookup, missingDirectBookingCandidates] = await Promise.all([
+  const [airbnbCandidates, bookingLookup, missingDirectBookingCandidates, nameNormalizeCandidates] = await Promise.all([
     loadAirbnbCandidates(),
     loadBookingLookup(directStayBookingIds),
     loadMissingDirectBookingCandidates(
@@ -235,6 +280,7 @@ export async function POST(req: NextRequest) {
       validated.directBookingFrom,
       validated.directBookingTo
     ),
+    loadNameNormalizeCandidates(validated.normalizeGuestNames),
   ]);
 
   const plan = planPayrollBackfill({
@@ -243,6 +289,8 @@ export async function POST(req: NextRequest) {
     bookingLookup,
     missingDirectBookingCandidates,
     includeMissingDirectBookings: validated.includeMissingDirectBookings,
+    normalizeGuestNames: validated.normalizeGuestNames,
+    nameNormalizeCandidates,
     actorId: actor.id,
   });
 
@@ -253,6 +301,8 @@ export async function POST(req: NextRequest) {
     airbnbEnrich: plan.airbnbEnrich.length,
     airbnbSkip: plan.airbnbSkip.length,
     airbnbConflict: plan.airbnbConflict.length,
+    airbnbNameMismatch: plan.airbnbNameMismatch.length,
+    nameNormalize: plan.nameNormalize.length,
     directBookingCreate: plan.directBookingCreate.length,
     directBookingSkip: plan.directBookingSkip.length,
     directBookingInvalid: plan.directBookingInvalid.length,
@@ -269,18 +319,31 @@ export async function POST(req: NextRequest) {
           existingStatus: i.existingStatus,
           dateMismatch: i.dateMismatch,
           statusFixed: i.statusFixed,
+          nameFilled: i.nameFilled,
+          countFilled: i.countFilled,
+          nameMismatch: i.nameMismatch,
           ...describeAirbnbStay(validated, i.stayIndex),
         })),
         airbnbSkip: plan.airbnbSkip.map((i) => ({
           existingId: i.existingId,
           existingStatus: i.existingStatus,
           cancelledExisting: i.cancelledExisting,
+          nameMismatch: i.nameMismatch,
           ...describeAirbnbStay(validated, i.stayIndex),
         })),
         airbnbConflict: plan.airbnbConflict.map((i) => ({
           reason: i.reason,
           candidateIds: i.candidateIds,
           ...describeAirbnbStay(validated, i.stayIndex),
+        })),
+        airbnbNameMismatch: plan.airbnbNameMismatch,
+        nameNormalize: plan.nameNormalize.map((i) => ({
+          guestStayId: i.guestStayId,
+          confirmationCode: i.confirmationCode,
+          channel: i.channel,
+          status: i.status,
+          before: i.before,
+          after: i.after,
         })),
         directBookingCreate: plan.directBookingCreate.map((i) => ({ bookingId: i.bookingId })),
         directBookingSkip: plan.directBookingSkip.map((i) => ({ bookingId: i.bookingId })),
@@ -308,7 +371,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const totalWrites = plan.airbnbCreate.length + plan.airbnbEnrich.length + plan.directBookingCreate.length;
+  const totalWrites =
+    plan.airbnbCreate.length + plan.airbnbEnrich.length + plan.directBookingCreate.length + plan.nameNormalize.length;
   if (totalWrites === 0) {
     return noStore(NextResponse.json({ success: true, nothingToDo: true, planHash: plan.planHash }));
   }
@@ -317,20 +381,30 @@ export async function POST(req: NextRequest) {
     ...plan.airbnbCreate.map((item) => prisma.guestStay.create({ data: item.data, select: { id: true } })),
     ...plan.airbnbEnrich.map((item) => prisma.guestStay.update({ where: { id: item.existingId }, data: item.data, select: { id: true } })),
     ...plan.directBookingCreate.map((item) => prisma.guestStay.create({ data: item.data, select: { id: true } })),
+    ...plan.nameNormalize.map((item) =>
+      prisma.guestStay.update({ where: { id: item.guestStayId }, data: item.data, select: { id: true } })
+    ),
   ];
   const results = await prisma.$transaction(ops);
 
   const createdAirbnbIds = results.slice(0, plan.airbnbCreate.length).map((r) => r.id);
   const enrichedIds = results.slice(plan.airbnbCreate.length, plan.airbnbCreate.length + plan.airbnbEnrich.length).map((r) => r.id);
-  const createdDirectBookingIds = results.slice(plan.airbnbCreate.length + plan.airbnbEnrich.length).map((r) => r.id);
+  const createdDirectBookingIds = results
+    .slice(plan.airbnbCreate.length + plan.airbnbEnrich.length, plan.airbnbCreate.length + plan.airbnbEnrich.length + plan.directBookingCreate.length)
+    .map((r) => r.id);
+  const nameNormalizedIds = results
+    .slice(plan.airbnbCreate.length + plan.airbnbEnrich.length + plan.directBookingCreate.length)
+    .map((r) => r.id);
 
   await logAction({
     actor: actor.name,
     actorRole: "admin",
     actorId: actor.id,
-    action: `Payroll backfill applied: ${plan.airbnbCreate.length} Airbnb created, ${plan.airbnbEnrich.length} Airbnb enriched, ${plan.directBookingCreate.length} direct-booking created`,
+    action: `Payroll backfill applied: ${plan.airbnbCreate.length} Airbnb created, ${plan.airbnbEnrich.length} Airbnb enriched, ${plan.directBookingCreate.length} direct-booking created, ${plan.nameNormalize.length} name(s) normalized`,
     module: "guestStays",
-    target: [...createdAirbnbIds, ...enrichedIds, ...createdDirectBookingIds].map((id) => `guest-stay-${id}`).join(","),
+    target: [...createdAirbnbIds, ...enrichedIds, ...createdDirectBookingIds, ...nameNormalizedIds]
+      .map((id) => `guest-stay-${id}`)
+      .join(","),
     ipAddress: getIpFromRequest(req),
     metadata: {
       planHash: plan.planHash,
@@ -346,6 +420,7 @@ export async function POST(req: NextRequest) {
         airbnbCreated: createdAirbnbIds,
         airbnbEnriched: enrichedIds,
         directBookingCreated: createdDirectBookingIds,
+        nameNormalized: nameNormalizedIds,
       },
     })
   );
