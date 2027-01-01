@@ -225,3 +225,64 @@ describe("webhook idempotency — duplicate webhook delivery with a changed Mess
     expect(db.guestStays).toHaveLength(1);
   });
 });
+
+describe("review fix — an untrusted webhook delivery must never poison a genuine email's Message-ID", () => {
+  it("does not persist an untrusted webhook_dkim delivery, so the same Message-ID later arriving via the daily IMAP sync (direct mode) is processed for real", async () => {
+    const sharedMessageId = "real-airbnb-reservation@mail.airbnb.com";
+
+    // An attacker (or a misconfigured/unverified relay) delivers a message over the
+    // webhook claiming this Message-ID, but it fails DKIM verification.
+    const untrusted = await processAirbnbSyncMessage(
+      db as never,
+      WEBHOOK_CONFIG,
+      webhookMessage({ messageId: sharedMessageId, dkimVerified: false, dkimAlignedDomain: null })
+    );
+    expect(untrusted.outcome).toBe("untrusted");
+    // Nothing was written under that Message-ID — the next real delivery must still see
+    // a clean slate, not a permanent "already processed" record.
+    expect(db.processedEmails).toHaveLength(0);
+    expect(db.guestStays).toHaveLength(0);
+
+    // The GENUINE email later arrives via the daily IMAP cron (DEC-054), same Message-ID,
+    // authenticated by that path's own (already-passed) header-trust check.
+    const cronConfig = { mode: "direct" as const, allowedForwarders: [] };
+    const real = await processAirbnbSyncMessage(
+      db as never,
+      cronConfig,
+      webhookMessage({
+        messageId: sharedMessageId,
+        dkimVerified: undefined,
+        dkimAlignedDomain: undefined,
+        authenticationResults: ["mx.flockmail.com; dmarc=pass header.from=airbnb.com; dkim=pass", "mx.flockmail.com; spf=pass"],
+        receivedSpf: ["pass"],
+        dkimSignatureDomains: ["airbnb.com"],
+      })
+    );
+
+    expect(real.outcome).toBe("created");
+    expect(real.skippedAlreadyProcessed).toBe(false);
+    expect(db.guestStays).toHaveLength(1);
+    expect(db.processedEmails).toHaveLength(1);
+  });
+
+  it("still lets a LATER, verified webhook redelivery of the same Message-ID process for real", async () => {
+    const sharedMessageId = "real-airbnb-reservation-2@mail.airbnb.com";
+
+    const untrusted = await processAirbnbSyncMessage(
+      db as never,
+      WEBHOOK_CONFIG,
+      webhookMessage({ messageId: sharedMessageId, dkimVerified: false, dkimAlignedDomain: null })
+    );
+    expect(untrusted.outcome).toBe("untrusted");
+    expect(db.processedEmails).toHaveLength(0);
+
+    const verifiedRetry = await processAirbnbSyncMessage(
+      db as never,
+      WEBHOOK_CONFIG,
+      webhookMessage({ messageId: sharedMessageId, dkimVerified: true, dkimAlignedDomain: "airbnb.com" })
+    );
+    expect(verifiedRetry.outcome).toBe("created");
+    expect(db.guestStays).toHaveLength(1);
+    expect(db.processedEmails).toHaveLength(1);
+  });
+});

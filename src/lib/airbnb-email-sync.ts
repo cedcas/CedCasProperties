@@ -230,6 +230,18 @@ export async function processAirbnbSyncMessage(
   const verdict = evaluateAirbnbEmailAuthenticity(authInput);
 
   if (!verdict.trusted) {
+    // DEC-055 review fix: an untrusted WEBHOOK delivery must never be persisted under the
+    // real Message-ID. Unlike `direct`/`forwarded` (IMAP-only, where a failed authenticity
+    // check means THIS exact email failed it and re-fetching the same message would fail
+    // identically), `webhook_dkim` messages arrive over HTTP from a source that hasn't been
+    // chosen yet — an untrusted delivery today says nothing about whether the genuine Airbnb
+    // email with this SAME Message-ID will later arrive via the daily IMAP cron (DEC-054) or
+    // a later, properly-signed webhook redelivery. Persisting "untrusted" here would make
+    // `ProcessedAirbnbEmail.messageId`'s unique index permanently skip that genuine email.
+    // So: record nothing, and let the real message be processed for real when it arrives.
+    if (config.mode === "webhook_dkim") {
+      return { outcome: "untrusted", classification: "untrusted_source", skippedAlreadyProcessed: false, needsReview: false };
+    }
     await db.processedAirbnbEmail.create({
       data: {
         messageId: dedupeKey,

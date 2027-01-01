@@ -91,21 +91,30 @@ function fail(reason: string): AirbnbEmailAuthVerdict {
   return { trusted: false, reason };
 }
 
-function emailAddressOnly(value: string | null | undefined): string | null {
+export function emailAddressOnly(value: string | null | undefined): string | null {
   if (!value) return null;
   const angled = /<([^>]*)>/.exec(value);
   const candidate = (angled ? angled[1] : value).trim();
   return candidate && candidate.includes("@") ? candidate.toLowerCase() : null;
 }
 
-function emailDomain(value: string | null | undefined): string | null {
+export function emailDomain(value: string | null | undefined): string | null {
   const addr = emailAddressOnly(value);
   if (!addr) return null;
   const at = addr.lastIndexOf("@");
   return at === -1 ? null : addr.slice(at + 1).toLowerCase();
 }
 
-function isAirbnbDomain(domain: string): boolean {
+/**
+ * The only Airbnb-domain rule this repo implements: `airbnb.com` or a subdomain of it.
+ * Airbnb is known to also send from localized ccTLD domains (e.g. `airbnb.co.uk`,
+ * `airbnb.com.ph`) in the wild, but no real sample using one has been observed here, so
+ * this deliberately does NOT guess at a list of them — doing so without a real sample
+ * risks either missing a legitimate localized domain or, worse, accepting a look-alike.
+ * Exported so `airbnb-webhook-dkim.ts` enforces the exact same rule for its From-address
+ * alignment check (DEC-055) instead of duplicating/drifting from this definition.
+ */
+export function isAirbnbDomain(domain: string): boolean {
   return domain === "airbnb.com" || domain.endsWith(".airbnb.com");
 }
 

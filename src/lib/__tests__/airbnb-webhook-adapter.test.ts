@@ -24,8 +24,35 @@ const RAW_MESSAGE_WITH_DKIM = [
   "",
 ].join("\r\n");
 
+const FORWARDED_WITH_ATTACHED_ORIGINAL = [
+  'From: Cedric via Titan <forwarder@mail.titan.example>',
+  "Subject: Fwd: Reservation confirmed - HMTEST789",
+  "Message-ID: <titan-fwd-1@mail.titan.example>",
+  "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=mail.titan.example; s=titan; h=from; bh=abc=; b=xyz=",
+  'Content-Type: multipart/mixed; boundary="BOUNDARY"',
+  "",
+  "--BOUNDARY",
+  "Content-Type: text/plain",
+  "",
+  "See attached.",
+  "",
+  "--BOUNDARY",
+  "Content-Type: message/rfc822",
+  "",
+  "From: Airbnb <automated@airbnb.com>",
+  "Subject: Reservation confirmed - HMTEST789",
+  "Message-ID: <original-airbnb-1@airbnb.com>",
+  "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=airbnb.com; s=test; h=from; bh=def=; b=uvw=",
+  "Content-Type: text/plain",
+  "",
+  "Your reservation is confirmed. Code: HMTEST789",
+  "",
+  "--BOUNDARY--",
+  "",
+].join("\r\n");
+
 describe("parseAirbnbWebhookBody — raw MIME", () => {
-  it("parses a message/rfc822 body and extracts fields, with no DKIM target (no DKIM-Signature present)", async () => {
+  it("parses a message/rfc822 body and extracts fields, with no DKIM candidates (no DKIM-Signature, no attachment)", async () => {
     const result = await parseAirbnbWebhookBody(Buffer.from(RAW_MESSAGE, "binary"), "message/rfc822");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -33,7 +60,7 @@ describe("parseAirbnbWebhookBody — raw MIME", () => {
     expect(result.email.messageId).toBe("test-1@airbnb.com");
     expect(result.email.bodyText).toBe("Your reservation is confirmed. Code: HMTEST123");
     expect(result.email.fromAddress).toContain("automated@airbnb.com");
-    expect(result.email.dkimTarget).toBeNull();
+    expect(result.email.candidates).toHaveLength(0);
   });
 
   it("accepts application/octet-stream as raw MIME", async () => {
@@ -46,12 +73,28 @@ describe("parseAirbnbWebhookBody — raw MIME", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("uses the top-level message as the DKIM target when it carries its own DKIM-Signature", async () => {
+  it("offers the top-level message as a DKIM candidate when it carries its own DKIM-Signature", async () => {
     const result = await parseAirbnbWebhookBody(Buffer.from(RAW_MESSAGE_WITH_DKIM, "binary"), "message/rfc822");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.email.dkimTarget).not.toBeNull();
-    expect(result.email.dkimTarget!.toString("binary")).toContain("DKIM-Signature:");
+    expect(result.email.candidates).toHaveLength(1);
+    expect(result.email.candidates[0].raw.toString("binary")).toContain("DKIM-Signature:");
+    expect(result.email.candidates[0].messageId).toBe("test-dkim@airbnb.com");
+  });
+
+  it("offers BOTH the (forwarder-signed) outer message and the attached original as candidates, in that order, each with its own parsed fields", async () => {
+    const result = await parseAirbnbWebhookBody(Buffer.from(FORWARDED_WITH_ATTACHED_ORIGINAL, "binary"), "message/rfc822");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.email.candidates).toHaveLength(2);
+    expect(result.email.candidates[0].fromAddress).toContain("forwarder@mail.titan.example");
+    expect(result.email.candidates[0].messageId).toBe("titan-fwd-1@mail.titan.example");
+    expect(result.email.candidates[1].fromAddress).toContain("automated@airbnb.com");
+    expect(result.email.candidates[1].messageId).toBe("original-airbnb-1@airbnb.com");
+    expect(result.email.candidates[1].subject).toBe("Reservation confirmed - HMTEST789");
+    // The adapter's own default/fallback fields remain the OUTER message's — only used
+    // if nothing in `candidates` ends up verifying.
+    expect(result.email.subject).toBe("Fwd: Reservation confirmed - HMTEST789");
   });
 
   it("rejects an empty raw MIME body", async () => {
@@ -67,10 +110,10 @@ describe("parseAirbnbWebhookBody — JSON", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.email.subject).toBe("Reservation confirmed - HMTEST123");
-    expect(result.email.dkimTarget).toBeNull();
+    expect(result.email.candidates).toHaveLength(0);
   });
 
-  it("accepts structured fields with no raw MIME (dkimTarget is always null for this shape)", async () => {
+  it("accepts structured fields with no raw MIME (candidates is always empty for this shape)", async () => {
     const payload = JSON.stringify({
       from: "Airbnb <automated@airbnb.com>",
       to: "host@example.com",
@@ -85,7 +128,7 @@ describe("parseAirbnbWebhookBody — JSON", () => {
     expect(result.email.subject).toBe("Reservation confirmed - HMTEST456");
     expect(result.email.bodyText).toBe("Your reservation is confirmed. Code: HMTEST456");
     expect(result.email.messageId).toBe("structured-1@airbnb.com");
-    expect(result.email.dkimTarget).toBeNull();
+    expect(result.email.candidates).toHaveLength(0);
   });
 
   it("falls back to a crude html->text conversion when only html is given", async () => {
@@ -116,6 +159,31 @@ describe("parseAirbnbWebhookBody — JSON", () => {
     // Falls through to the structured-fields branch since `raw` is blank — produces an
     // (empty-ish) structured email, not an error; asserting it never throws/crashes.
     expect(result.ok).toBe(true);
+  });
+
+  it.each([
+    ["from", 123],
+    ["subject", 123],
+    ["date", true],
+    ["messageId", {}],
+    ["text", []],
+    ["html", 4.2],
+  ])("returns 400 invalid_payload (never throws) when %s is not a string", async (field, value) => {
+    const payload = JSON.stringify({ [field]: value });
+    const result = await parseAirbnbWebhookBody(Buffer.from(payload, "utf8"), "application/json");
+    expect(result).toEqual({ ok: false, reason: "invalid_payload" });
+  });
+
+  it("returns 400 invalid_payload when headers is not an object of strings", async () => {
+    const payload = JSON.stringify({ headers: { "return-path": 123 } });
+    const result = await parseAirbnbWebhookBody(Buffer.from(payload, "utf8"), "application/json");
+    expect(result).toEqual({ ok: false, reason: "invalid_payload" });
+  });
+
+  it("returns 400 invalid_payload when raw is not a string", async () => {
+    const payload = JSON.stringify({ raw: 12345 });
+    const result = await parseAirbnbWebhookBody(Buffer.from(payload, "utf8"), "application/json");
+    expect(result).toEqual({ ok: false, reason: "invalid_payload" });
   });
 });
 

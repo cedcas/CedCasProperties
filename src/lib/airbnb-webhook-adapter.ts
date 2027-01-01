@@ -10,29 +10,53 @@
  *  2. JSON, either `{ "raw": "<base64 raw MIME>" }` or structured fields
  *     `{ from, to, subject, date, messageId, text, html, headers }`.
  *
- * Also locates the best byte range to run DKIM verification against
- * (`src/lib/airbnb-webhook-dkim.ts`): the top-level message if IT carries a
- * `DKIM-Signature` header, else an attached `message/rfc822` part (the shape a true
- * forward-as-attachment produces) if one exists. See that module's header comment for
- * why headers found anywhere in the payload are never trusted on their own — only a
- * cryptographic result is.
+ * Also produces every DKIM-checkable "candidate" message to try verification against
+ * (`src/lib/airbnb-webhook-dkim.ts`): the top-level message, if IT carries a
+ * `DKIM-Signature` header, AND an attached `message/rfc822` part (the shape a true
+ * forward-as-attachment produces), if one exists — in that order. Both are offered
+ * (review fix, DEC-055): a Titan (or other) forwarding hop commonly adds ITS OWN
+ * DKIM-Signature to the outer message, which would otherwise short-circuit verification
+ * before ever trying the attached original that actually carries Airbnb's signature.
+ * Critically, whichever candidate's signature verifies is also the one whose OWN parsed
+ * fields (From/Subject/Message-ID/Date/body) get processed — never the outer message's
+ * fields merely because ITS bytes happened to be the ones on disk first. See that
+ * module's header comment for why headers found anywhere in the payload are never
+ * trusted on their own — only a cryptographic result is.
  */
 
 import "server-only";
 import { simpleParser, type AddressObject } from "mailparser";
 import { stripAngleBrackets } from "@/lib/email";
 
-export interface ParsedInboundAirbnbEmail {
-  /** Best candidate raw bytes to DKIM-verify against — `null` when none is available
-   *  (a structured-JSON payload with no `raw` field can never be cryptographically
-   *  verified by this webhook — see the route's trust-model doc comment). */
-  dkimTarget: Buffer | null;
+/** One DKIM-checkable message — either the outer delivered message, or an attached
+ *  original (`message/rfc822`). `raw` is the exact bytes to verify against; every other
+ *  field is THIS message's own parsed content, to be used for processing if and only if
+ *  `raw` is the candidate that actually verifies. */
+export interface InboundEmailVariant {
+  raw: Buffer;
   messageId: string | null;
   emailDate: Date;
   subject: string;
   bodyText: string;
   fromAddress: string | null;
   returnPath: string | null;
+}
+
+export interface ParsedInboundAirbnbEmail {
+  /** Default/fallback fields — the outer message for raw MIME, or the payload's own
+   *  fields for structured JSON. Used only when nothing in `candidates` verifies (the
+   *  message stays untrusted either way, but something stable is needed for the
+   *  already-processed dedupe lookup). */
+  messageId: string | null;
+  emailDate: Date;
+  subject: string;
+  bodyText: string;
+  fromAddress: string | null;
+  returnPath: string | null;
+  /** Ordered DKIM-checkable candidates, outer message first (if self-signed) then an
+   *  attached original (if present). Empty for a structured-JSON-only payload — no raw
+   *  bytes exist to verify, so it can never be cryptographically trusted. */
+  candidates: InboundEmailVariant[];
 }
 
 function addressToString(addr: AddressObject | AddressObject[] | undefined): string | null {
@@ -57,25 +81,17 @@ async function hasDkimSignature(raw: Buffer): Promise<boolean> {
 }
 
 /** Best-effort: locates an attached original message (a true forward-as-attachment). */
-async function findAttachedOriginalMessage(
-  attachments: { contentType?: string; content?: Buffer }[]
-): Promise<Buffer | null> {
+function findAttachedOriginalMessage(attachments: { contentType?: string; content?: Buffer }[]): Buffer | null {
   const original = attachments.find((a) => a.contentType === "message/rfc822" && a.content);
   return original?.content ?? null;
 }
 
-async function parseRawMimeBuffer(raw: Buffer): Promise<ParsedInboundAirbnbEmail> {
+async function parseVariant(raw: Buffer): Promise<InboundEmailVariant> {
   const parsed = await simpleParser(raw);
   const headerLines = parsed.headerLines ?? [];
   const returnPathLine = headerLines.find((h) => h.key === "return-path");
-
-  let dkimTarget: Buffer | null = (await hasDkimSignature(raw)) ? raw : null;
-  if (!dkimTarget) {
-    dkimTarget = await findAttachedOriginalMessage(parsed.attachments ?? []);
-  }
-
   return {
-    dkimTarget,
+    raw,
     messageId: stripAngleBrackets(parsed.messageId ?? null),
     emailDate: parsed.date ?? new Date(),
     subject: parsed.subject ?? "",
@@ -83,6 +99,25 @@ async function parseRawMimeBuffer(raw: Buffer): Promise<ParsedInboundAirbnbEmail
     fromAddress: addressToString(parsed.from),
     returnPath: returnPathLine ? headerValue(returnPathLine.line) : null,
   };
+}
+
+async function parseRawMimeBuffer(raw: Buffer): Promise<ParsedInboundAirbnbEmail> {
+  const outer = await parseVariant(raw);
+  const parsedOuter = await simpleParser(raw);
+
+  const candidates: InboundEmailVariant[] = [];
+  if (await hasDkimSignature(raw)) candidates.push(outer);
+
+  const attachedRaw = findAttachedOriginalMessage(parsedOuter.attachments ?? []);
+  if (attachedRaw) {
+    try {
+      candidates.push(await parseVariant(attachedRaw));
+    } catch {
+      // Unparsable attachment — simply not offered as a verification candidate.
+    }
+  }
+
+  return { ...outer, candidates };
 }
 
 interface StructuredJsonPayload {
@@ -101,6 +136,28 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Validates every structured-JSON field is the type `parseStructuredJson` expects
+ *  (string, or absent) — a wrong-typed field (e.g. `subject: 123`) must produce a typed
+ *  `400 invalid_payload`, never an uncaught exception from `.trim()`/string ops below. */
+function isValidStructuredPayload(json: Record<string, unknown>): boolean {
+  const isOptionalString = (v: unknown) => v === undefined || typeof v === "string";
+  if (!isOptionalString(json.raw)) return false;
+  if (!isOptionalString(json.from)) return false;
+  if (!isOptionalString(json.to)) return false;
+  if (!isOptionalString(json.subject)) return false;
+  if (!isOptionalString(json.date)) return false;
+  if (!isOptionalString(json.messageId)) return false;
+  if (!isOptionalString(json.text)) return false;
+  if (!isOptionalString(json.html)) return false;
+  if (json.headers !== undefined) {
+    if (!isPlainObject(json.headers)) return false;
+    for (const value of Object.values(json.headers)) {
+      if (typeof value !== "string") return false;
+    }
+  }
+  return true;
+}
+
 /** Crude HTML→text fallback, used only when a structured JSON payload has no `text` field. */
 function htmlToText(html: string): string {
   return html
@@ -115,7 +172,7 @@ function htmlToText(html: string): string {
     .trim();
 }
 
-async function parseStructuredJson(payload: StructuredJsonPayload): Promise<ParsedInboundAirbnbEmail> {
+function parseStructuredJson(payload: StructuredJsonPayload): ParsedInboundAirbnbEmail {
   const bodyText = payload.text?.trim() || (payload.html ? htmlToText(payload.html) : "");
   let emailDate = new Date();
   if (payload.date) {
@@ -123,13 +180,13 @@ async function parseStructuredJson(payload: StructuredJsonPayload): Promise<Pars
     if (!Number.isNaN(parsedDate.getTime())) emailDate = parsedDate;
   }
   return {
-    dkimTarget: null, // no raw bytes — cryptographic verification is impossible for this shape
     messageId: stripAngleBrackets(payload.messageId ?? null),
     emailDate,
     subject: payload.subject ?? "",
     bodyText,
     fromAddress: payload.from ?? null,
     returnPath: payload.headers?.["return-path"] ?? payload.headers?.["Return-Path"] ?? null,
+    candidates: [], // no raw bytes — cryptographic verification is impossible for this shape
   };
 }
 
@@ -163,11 +220,13 @@ export async function parseAirbnbWebhookBody(body: Buffer, contentType: string):
       return { ok: false, reason: "invalid_payload" };
     }
     if (!isPlainObject(json)) return { ok: false, reason: "invalid_payload" };
+    if (!isValidStructuredPayload(json)) return { ok: false, reason: "invalid_payload" };
+    const payload = json as StructuredJsonPayload;
 
-    if (typeof json.raw === "string" && json.raw.trim()) {
+    if (typeof payload.raw === "string" && payload.raw.trim()) {
       let rawBuffer: Buffer;
       try {
-        rawBuffer = Buffer.from(json.raw, "base64");
+        rawBuffer = Buffer.from(payload.raw, "base64");
       } catch {
         return { ok: false, reason: "invalid_payload" };
       }
@@ -180,7 +239,7 @@ export async function parseAirbnbWebhookBody(body: Buffer, contentType: string):
     }
 
     try {
-      return { ok: true, email: await parseStructuredJson(json as StructuredJsonPayload) };
+      return { ok: true, email: parseStructuredJson(payload) };
     } catch {
       return { ok: false, reason: "invalid_payload" };
     }

@@ -3608,14 +3608,21 @@ yet, so this PR builds only the provider-neutral part:
      `processAirbnbSyncMessage` — additive only, `direct`/`forwarded` mode behavior and every
      existing DEC-049 test is unchanged.
   - **DKIM verifier scope (documented, fail-closed on anything outside it):** only
-    `a=rsa-sha256` (RSA-SHA1 rejected as deprecated/weak) and `c=relaxed/relaxed`
-    canonicalization are implemented; `simple` header/body canonicalization is valid DKIM but
-    NOT implemented — a signature requesting it is treated as unverifiable, not forged. A
-    signature carrying `l=` (body-length limit) is rejected outright (a known vector for
-    appending unsigned content after the signed prefix). Verification target selection
-    (`airbnb-webhook-adapter.ts`): the top-level message if IT carries a `DKIM-Signature`
-    header, else an attached `message/rfc822` part (a true forward-as-attachment) if one
-    exists, else `null` — a structured-JSON-only payload or an inline/quote-style forward (no
+    `a=rsa-sha256` (RSA-SHA1 rejected as deprecated/weak) is accepted. All four standard
+    canonicalization combinations are implemented (`simple/simple`, `simple/relaxed`,
+    `relaxed/simple`, `relaxed/relaxed` — see the 2027-01-01 review-fixes addendum below;
+    originally only `relaxed/relaxed` was implemented, narrowed to that one combination
+    because the provider wasn't chosen yet and real Airbnb/forwarding-hop samples weren't
+    available — fixed the same day once the narrowing was flagged as a likely
+    false-rejection risk). A signature carrying `l=` (body-length limit) is rejected
+    outright (a known vector for appending unsigned content after the signed prefix).
+    Verification target selection (`airbnb-webhook-adapter.ts`): every DKIM-checkable
+    candidate is tried — the top-level message if IT carries a `DKIM-Signature` header,
+    AND an attached `message/rfc822` part (a true forward-as-attachment) if one exists —
+    and whichever candidate's signature actually verifies is also the one whose own
+    Subject/body/Message-ID/Date/From gets processed (see addendum: a prior version let
+    the outer envelope's content be processed even when only the attached original
+    verified). A structured-JSON-only payload or an inline/quote-style forward (no
     preserved original, no attachment) has NO bytes to verify and is always
     `untrusted_source`, same outcome as a failed DKIM check.
   - **Documented limitation, to resolve when the provider is chosen:** DKIM verification
@@ -3630,16 +3637,24 @@ yet, so this PR builds only the provider-neutral part:
   `skippedAlreadyProcessed`/`needsReview` — never a guest name, email, phone, subject, body,
   confirmation code, or secret; an internal error is never echoed back or logged verbatim
   (mirrors the existing cron route's `safeErrInfo()` convention — name/code only).
-- **Tests** (all synthetic data): `airbnb-webhook-dkim.test.ts` (valid signature, tampered
-  body/header, rsa-sha1/`simple`/`l=`/non-aligned-domain rejected before any DNS call, DNS
-  failure, missing signature, revoked key, multiple signatures with one valid), `
+- **Tests** (all synthetic data): `airbnb-webhook-dkim.test.ts` (valid signature across all
+  four canonicalization combinations plus the single-value and omitted-`c=` defaulting
+  rules, tampered body/header, rsa-sha1/`l=`/unsupported-canon/non-aligned-domain rejected
+  before any DNS call, permanent vs. transient DNS failure distinguished, missing signature,
+  revoked key, multiple signatures with one valid, duplicate From/Subject/Message-ID/Date
+  header rejection, missing header-coverage rejection, From/d=-domain alignment), `
   airbnb-webhook-adapter.test.ts` (raw MIME, JSON `raw`, structured JSON, html→text fallback,
-  oversized/malformed/unsupported-content-type rejection), `airbnb-webhook-auth.test.ts`
-  (missing/wrong/correct bearer, correct/stale/tampered HMAC signature, fail-closed on unset
-  secret), `airbnb-inbound-webhook-dedup.test.ts` (exact redelivery, webhook+cron-style
-  overlap, changed-Message-ID redelivery — all converge to one `GuestStay`), and the route's
-  own test (auth status codes, size limit, content-type handling, no-PII response/log
-  assertions, internal-error-message suppression).
+  oversized/malformed/unsupported-content-type rejection, non-string structured-field
+  rejection, both outer+attached candidates offered for a forwarder-signed message),
+  `airbnb-webhook-auth.test.ts` (missing/wrong/correct bearer, correct/stale/tampered HMAC
+  signature, fail-closed on unset secret, header-only vs. body-dependent auth helpers,
+  candidate iteration, transient-DNS pass-through), `airbnb-inbound-webhook-dedup.test.ts`
+  (exact redelivery, webhook+cron-style overlap, changed-Message-ID redelivery — all converge
+  to one `GuestStay` — plus the review fix: an untrusted webhook delivery never blocks a
+  later genuine delivery of the same Message-ID, via the cron or a verified webhook retry),
+  and the route's own test (auth status codes incl. body-never-read-when-unauthenticated,
+  HMAC-only auth, size limit, content-type handling, 503-without-writing on transient DNS
+  failure, no-PII response/log assertions, internal-error-message suppression).
 
 ### Reason
 
@@ -3664,6 +3679,88 @@ adapter would gain a provider-specific branch, and only env vars need to be adde
   above. Whoever configures the provider must ensure it delivers raw MIME.
 - See `docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` §8's addendum and
   `docs/HIL_PROJECT_STATUS.md` for the current-state summary.
+
+### Review fixes (same day, 2027-01-01)
+
+A same-day review of the branch above found and fixed six correctness/security issues
+before this reached `dev`. None changed the decision itself (provider-neutral receiving
+endpoint, two-layer auth, reuse of `processAirbnbSyncMessage`) — all are hardening of the
+implementation:
+
+1. **An untrusted webhook delivery no longer poisons its Message-ID.** Previously,
+   `processAirbnbSyncMessage` persisted EVERY untrusted message (including `webhook_dkim`
+   ones) to `ProcessedAirbnbEmail` keyed by the real Message-ID. Since that table's
+   `messageId` has a unique index used for idempotency, an attacker (or a misconfigured
+   relay) sending one bad-signature request with a GUESSED or KNOWN future Message-ID
+   would have permanently blocked the genuine Airbnb email from ever being processed by
+   the daily IMAP cron (DEC-054) or a later, correctly-signed webhook redelivery. Fix:
+   for `config.mode === "webhook_dkim"` specifically, an untrusted delivery now records
+   nothing at all and returns `untrusted` without writing — `direct`/`forwarded` (IMAP)
+   behavior is unchanged, since a failed header-trust check there is a property of THAT
+   exact already-fetched email, not a separate delivery channel that could poison a
+   future one. Proven by two new tests in `airbnb-inbound-webhook-dedup.test.ts`.
+2. **Transient DNS failures are now retried, not permanently misclassified.**
+   `lookupPublicKey` (`airbnb-webhook-dkim.ts`) previously treated every `resolveTxt`
+   error identically (`verified: false`), so a DNS timeout/SERVFAIL during Airbnb's own
+   nameserver hiccup would have recorded a genuine email as `untrusted_source` forever
+   (`ProcessedAirbnbEmail`'s unique index means it's never retried). Fix: DNS error codes
+   are now split into transient (`ETIMEOUT`, `ESERVFAIL`, `ECONNREFUSED`, etc. — see
+   `isTransientDnsError`) vs. permanent (NXDOMAIN/NODATA, or no usable `p=`). A
+   `DkimVerifyResult.temporaryDnsFailure: true` propagates up through
+   `evaluateInboundEmailAuthenticity()` to the route, which now returns `503` with
+   NOTHING recorded, so the inbound provider's own retry logic gets another chance.
+3. **The processed content now always matches the verified bytes.** Previously, when the
+   outer message carried no `DKIM-Signature` of its own but an attached original
+   (`message/rfc822`) did, the adapter verified the ATTACHED message's bytes but the
+   route still processed the OUTER envelope's Subject/body/Message-ID/Date/From — an
+   attacker with a genuine forwarded Airbnb original attached could rewrite the outer
+   envelope freely and have THAT processed instead. Worse, if the outer message carried
+   its OWN `DKIM-Signature` (e.g. a Titan forwarding signature, not Airbnb's), the
+   attached original was never even tried. Fix: the adapter
+   (`airbnb-webhook-adapter.ts`) now offers every DKIM-checkable message as an ordered
+   `candidates` list (outer, then attached original), each carrying its OWN parsed
+   fields; `evaluateInboundEmailAuthenticity()` tries each in turn and returns the
+   WINNING candidate's fields as `email`; the route processes that `email`, never the
+   outer message's, when verification succeeded on the attachment.
+4. **DKIM signature coverage, duplicate-header rejection, and From/domain alignment.**
+   `airbnb-webhook-dkim.ts` now requires the signed header set (`h=`) to cover `From` and
+   `Subject` always, and `Message-ID`/`Date` whenever the message carries one of those
+   headers at all — otherwise an attacker could rewrite whichever field the signer
+   "forgot" while replaying an otherwise-valid signature. It also rejects outright any
+   message carrying a SECOND, unsigned instance of `From`/`Subject`/`Message-ID`/`Date` —
+   a classic DKIM header-injection vector where a parser and the verifier could each pick
+   a different occurrence. And it now requires the message's `From:` address to be an
+   Airbnb domain (the shared `isAirbnbDomain()` rule already used by
+   `airbnb-email-auth.ts` — `airbnb.com` or a subdomain; Airbnb is known to also send from
+   localized ccTLD domains such as `airbnb.co.uk`/`airbnb.com.ph` in the wild, but no real
+   sample using one has been observed in this repo, so none is special-cased — this
+   documents that limitation rather than guessing at a list) AND organizationally aligned
+   with the signature's own `d=` domain — otherwise a signature genuinely issued by SOME
+   airbnb.com subdomain could be replayed under an unrelated `From:` claiming a different
+   airbnb.com subdomain. All four standard canonicalization combinations
+   (`simple/simple`, `simple/relaxed`, `relaxed/simple`, `relaxed/relaxed`) are now
+   implemented, with RFC 6376 §3.5's defaulting rules (omitted `c=` → `simple/simple`; a
+   single value → that value for headers, `simple` for the body) — the provider/Airbnb's
+   actual combination isn't known yet, so narrowing to one risked false rejections.
+5. **Bearer auth is checked before any body read; HMAC auth is size-bounded while
+   streaming.** The route previously always buffered the ENTIRE request body
+   (`req.arrayBuffer()`, unbounded when `Content-Length` is absent) before checking auth
+   at all — an unauthenticated caller with neither credential could still force a full
+   buffer allocation. Fix: `checkBearerAuth()`/`hasInboundSignatureHeader()`
+   (`airbnb-webhook-auth.ts`) are header-only; the route now rejects `401` immediately,
+   before touching the body, when neither a valid Bearer nor even an attempted signature
+   header is present. When HMAC auth is actually needed, the body is read via a streaming
+   reader (`req.body`'s `ReadableStream`) that enforces the size cap WHILE reading,
+   aborting as soon as it's exceeded — falling back to buffer-then-check only when no
+   real stream is exposed (e.g. a test double).
+6. **Non-string structured-JSON fields return 400, not an uncaught exception.** A
+   structured-JSON field of the wrong type (e.g. `{"subject": 123}`) previously reached
+   `.trim()`/string concatenation inside `parseStructuredJson` and threw, which the route
+   would have surfaced as a generic `500`. The adapter now validates every field's type
+   before parsing and returns a typed `400 invalid_payload`.
+
+None of these required a migration or touched `processAirbnbSyncMessage`'s DEC-049
+one-way invariant. Tests updated/added accordingly (see the Tests bullet above).
 
 ### Supersedes
 

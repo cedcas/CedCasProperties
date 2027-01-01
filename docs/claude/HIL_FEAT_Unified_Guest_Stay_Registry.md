@@ -871,7 +871,17 @@ existing `ProcessedAirbnbEmail.messageId` dedupe and the existing match-by-
 `externalReservationCode` logic in `airbnb-email-match.ts` together already guarantee one
 `GuestStay` per reservation regardless of how many times, or under how many different
 Message-IDs, it arrives — proven by a new test driving `processAirbnbSyncMessage` twice with
-different Message-IDs for the same code. See DEC-055 for the full decision record.
+different Message-IDs for the same code. **Same-day review fixes (Jan 2027):** an untrusted
+webhook delivery no longer persists under the real Message-ID (so it can never block the
+genuine email's later arrival via the cron or a verified retry); transient DNS failures
+during DKIM verification now return `503` without recording anything instead of being
+misclassified as untrusted; the adapter now offers both the outer message and an attached
+original as DKIM candidates and processes whichever one's bytes actually verified; the DKIM
+verifier now covers all four canonicalization combinations, rejects duplicate
+From/Subject/Message-ID/Date headers, and requires `From:` to be an Airbnb domain aligned
+with the signature's `d=`; Bearer auth is checked before any body read and HMAC auth streams
+with a bounded size cap; structured-JSON fields of the wrong type return `400` instead of
+throwing. See DEC-055 (including its "Review fixes" addendum) for the full decision record.
 
 ---
 

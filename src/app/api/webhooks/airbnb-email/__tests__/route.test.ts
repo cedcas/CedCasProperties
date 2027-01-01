@@ -6,6 +6,7 @@
  * `airbnb-webhook-dkim.test.ts`. Every fixture is synthetic.
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
 
 const { processAirbnbSyncMessage, evaluateInboundEmailAuthenticity } = vi.hoisted(() => ({
@@ -28,10 +29,20 @@ afterEach(() => {
   else process.env.AIRBNB_INBOUND_WEBHOOK_SECRET = ORIGINAL_SECRET;
 });
 
+const DEFAULT_VERIFIED_EMAIL = {
+  raw: Buffer.from(""),
+  messageId: "synthetic-1@airbnb.com",
+  emailDate: new Date("2027-01-01T03:00:00Z"),
+  subject: "Reservation confirmed - Guest A arrives Mar 1",
+  bodyText: "Body text.",
+  fromAddress: "Airbnb <automated@airbnb.com>",
+  returnPath: null,
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.AIRBNB_INBOUND_WEBHOOK_SECRET = "test-webhook-secret";
-  evaluateInboundEmailAuthenticity.mockResolvedValue({ trusted: true, alignedDomain: "airbnb.com" });
+  evaluateInboundEmailAuthenticity.mockResolvedValue({ trusted: true, alignedDomain: "airbnb.com", email: DEFAULT_VERIFIED_EMAIL });
   processAirbnbSyncMessage.mockResolvedValue({
     outcome: "created",
     classification: "new_reservation",
@@ -49,15 +60,20 @@ const RAW_MESSAGE = [
   "",
 ].join("\r\n");
 
-function makeRequest(body: string | Buffer, opts: { contentType?: string; authHeader?: string; contentLength?: number } = {}): NextRequest {
+function makeRequest(
+  body: string | Buffer,
+  opts: { contentType?: string; authHeader?: string; contentLength?: number; signatureHeader?: string; arrayBufferSpy?: ReturnType<typeof vi.fn> } = {}
+): NextRequest {
   const buf = typeof body === "string" ? Buffer.from(body, "utf8") : body;
   const headers = new Headers();
   headers.set("content-type", opts.contentType ?? "application/json");
   if (opts.authHeader !== undefined) headers.set("authorization", opts.authHeader);
   if (opts.contentLength !== undefined) headers.set("content-length", String(opts.contentLength));
+  if (opts.signatureHeader !== undefined) headers.set("x-airbnb-webhook-signature", opts.signatureHeader);
+  const arrayBuffer = async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
   return {
     headers,
-    arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    arrayBuffer: opts.arrayBufferSpy ? opts.arrayBufferSpy.mockImplementation(arrayBuffer) : arrayBuffer,
   } as unknown as NextRequest;
 }
 
@@ -77,6 +93,38 @@ describe("POST /api/webhooks/airbnb-email — gateway secret auth (fail closed)"
 
   it("401s with a wrong bearer token", async () => {
     const res = await POST(makeRequest("{}", { authHeader: "Bearer wrong" }));
+    expect(res.status).toBe(401);
+    expect(processAirbnbSyncMessage).not.toHaveBeenCalled();
+  });
+
+  it("never reads the request body when there is neither a Bearer token nor a signature header (review fix)", async () => {
+    const arrayBufferSpy = vi.fn();
+    const res = await POST(makeRequest("{}", { arrayBufferSpy }));
+    expect(res.status).toBe(401);
+    expect(arrayBufferSpy).not.toHaveBeenCalled();
+  });
+
+  it("never reads the request body when the Bearer token is wrong and no signature header is present (review fix)", async () => {
+    const arrayBufferSpy = vi.fn();
+    const res = await POST(makeRequest("{}", { authHeader: "Bearer wrong", arrayBufferSpy }));
+    expect(res.status).toBe(401);
+    expect(arrayBufferSpy).not.toHaveBeenCalled();
+  });
+
+  it("authenticates via a correct HMAC signature header alone, with no Authorization header at all", async () => {
+    const secret = "test-webhook-secret";
+    const payload = JSON.stringify({ from: "automated@airbnb.com", subject: "x", text: "y" });
+    const now = new Date();
+    const ts = Math.floor(now.getTime() / 1000);
+    const bodyBuf = Buffer.from(payload, "utf8");
+    const sig = crypto.createHmac("sha256", secret).update(`${ts}.${bodyBuf.toString("binary")}`, "binary").digest("hex");
+    const res = await POST(makeRequest(payload, { signatureHeader: `t=${ts},v1=${sig}` }));
+    expect(res.status).toBe(200);
+    expect(processAirbnbSyncMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("401s a signature header present but with the wrong HMAC", async () => {
+    const res = await POST(makeRequest("{}", { signatureHeader: "t=9999999999,v1=deadbeef" }));
     expect(res.status).toBe(401);
     expect(processAirbnbSyncMessage).not.toHaveBeenCalled();
   });
@@ -105,6 +153,17 @@ describe("POST /api/webhooks/airbnb-email — request size limit", () => {
     const big = Buffer.alloc(5 * 1024 * 1024, "a");
     const res = await POST(makeRequest(big, { authHeader: "Bearer test-webhook-secret", contentType: "text/plain" }));
     expect(res.status).toBe(413);
+    expect(processAirbnbSyncMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/webhooks/airbnb-email — transient DNS failure during DKIM verification", () => {
+  it("503s and never processes/records anything when DKIM verification fails only due to a transient DNS error", async () => {
+    evaluateInboundEmailAuthenticity.mockResolvedValue({ trusted: false, reason: "Temporary DNS failure.", temporaryDnsFailure: true });
+    const res = await POST(
+      makeRequest(JSON.stringify({ from: "automated@airbnb.com", subject: "x", text: "y" }), { authHeader: "Bearer test-webhook-secret" })
+    );
+    expect(res.status).toBe(503);
     expect(processAirbnbSyncMessage).not.toHaveBeenCalled();
   });
 });
