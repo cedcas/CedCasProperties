@@ -883,6 +883,40 @@ with the signature's `d=`; Bearer auth is checked before any body read and HMAC 
 with a bounded size cap; structured-JSON fields of the wrong type return `400` instead of
 throwing. See DEC-055 (including its "Review fixes" addendum) for the full decision record.
 
+**Resend adapter (DEC-055 addendum, same day).** The Owner chose **Resend inbound** as the
+provider, clearing the "not yet chosen" gap above. Domain `in.haveninlipa.com` is configured
+in Resend for receiving only; a Resend webhook for `email.received` POSTs to the SAME route,
+`https://haveninlipa.com/api/webhooks/airbnb-email`. Resend's `email.received` event carries
+METADATA ONLY (`email_id`/`from`/`to`/`subject`/`message_id`) — never the message bytes, so a
+new `src/lib/airbnb-resend-adapter.ts` fetches the original separately: `GET /emails/
+receiving/{email_id}` (via the installed `resend` 6.9.3 SDK) returns a short-lived signed
+`raw.download_url`, downloaded (`https:` only, streamed with a 4 MiB cap) to get the
+byte-exact raw MIME — never the API response's own parsed `html`/`text`/`headers` — which
+then flows through the EXACT SAME `parseAirbnbWebhookBody`/DKIM/`processAirbnbSyncMessage`
+pipeline as any other raw-MIME delivery. Detected ahead of the generic path (any
+`svix-id`/`svix-timestamp`/`svix-signature` header routes to this branch — Resend signs every
+webhook with Svix) and authenticated by its OWN two-step fail-closed check, never sharing a
+credential with the generic path: `AIRBNB_RESEND_WEBHOOK_SECRET` (Svix signature over the
+exact raw request body, verified using `svix`'s `Webhook` class directly — a direct dependency
+of the installed `resend` package, not a new one — rather than constructing a `Resend` client
+merely to verify a signature, since that verification must succeed/fail independent of
+whether the API key below is even configured; unset → `503`, invalid/missing/stale → `401`)
+THEN, only once a verified event's type is confirmed `email.received`, `AIRBNB_RESEND_API_KEY`
+(unset → `503`). Every other verified Resend event type (e.g. a sending-side event on an
+account that also sends mail) is `200 { outcome: "ignored" }`, no write. A permanent `404`
+(from either the Resend API or the download URL) is `200` ignored, nothing written; an
+oversized download is `413`; anything else transient (network/`429`/5xx/missing or
+non-`https` download URL) is `502`, nothing written, so Resend's own retry logic gets another
+chance. Idempotency needed no new mechanism — the fetched raw MIME reaches the same
+`ProcessedAirbnbEmail.messageId` dedupe and `externalReservationCode` matching as every other
+delivery shape. No PII in logs, plus a `provider: "resend" | "generic"` log-only label (never
+in the response body). **New env vars the Owner must add in Vercel** (no value recorded
+anywhere in this repo): `AIRBNB_RESEND_WEBHOOK_SECRET`, `AIRBNB_RESEND_API_KEY` —
+`AIRBNB_INBOUND_WEBHOOK_SECRET` (generic path) is unaffected and never interchangeable with
+either. No migration, no schema change, no database/mailbox connection, no call to the real
+Resend API made by this work (tests mock `fetch` and the `resend` SDK). See DEC-055's own
+"Resend adapter addendum" for the full decision record.
+
 ---
 
 ## 9. Security and privacy requirements
