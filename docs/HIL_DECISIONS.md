@@ -3762,7 +3762,103 @@ implementation:
 None of these required a migration or touched `processAirbnbSyncMessage`'s DEC-049
 one-way invariant. Tests updated/added accordingly (see the Tests bullet above).
 
+### Resend adapter addendum (same day, 2027-01-01)
+
+The Owner chose **Resend inbound** as the provider this same day, clearing the one open
+question this decision's own "Implications" section flagged. The inbound domain,
+`in.haveninlipa.com`, is configured in Resend for **receiving only**; a Resend webhook
+for the `email.received` event POSTs to `https://haveninlipa.com/api/webhooks/airbnb-email`
+(this route, unchanged path).
+
+- **Resend delivers metadata only, never the message bytes, in the webhook POST itself.**
+  `email.received`'s `data` carries `email_id`/`from`/`to`/`subject`/`message_id` etc. but
+  no body/headers/raw MIME. The full original message is fetched separately —
+  `GET https://api.resend.com/emails/receiving/{email_id}` — whose response includes
+  `raw: { download_url, expires_at }`, a short-lived **signed** URL for the byte-exact
+  original. That raw MIME (never the API response's own parsed `html`/`text`/`headers`
+  fields) is what reaches the existing DKIM verifier and `processAirbnbSyncMessage` — DKIM
+  needs the original bytes, not Resend's re-parsed representation. This also resolves this
+  decision's own earlier "documented limitation": Resend's receiving pipeline preserves
+  the original raw MIME unmodified behind `raw.download_url`, so a genuinely DKIM-signed
+  Airbnb email is expected to verify once delivered through this path (the IMAP cron's own
+  `direct`/`forwarded` header-trust modes are unaffected either way).
+- **Detection** (`src/lib/airbnb-resend-adapter.ts`'s `hasAnySvixHeader()`, wired into the
+  route's `POST` handler first): any one of the three `svix-id`/`svix-timestamp`/
+  `svix-signature` headers routes the request to the new Resend branch
+  (`handleResendDelivery()`), entirely before the generic branch's own
+  `AIRBNB_INBOUND_WEBHOOK_SECRET` check — the two branches share no credential and never
+  fall through into each other.
+- **Two-step fail-closed auth, deliberately ordered signature-then-API-key:**
+  1. `AIRBNB_RESEND_WEBHOOK_SECRET` — Svix signature verification
+     (`verifyResendWebhookSignature()`) against the EXACT raw request body, using `svix`'s
+     own `Webhook` class directly (`svix` is a direct dependency of the installed `resend`
+     6.9.3 package — `node_modules/resend/package.json` — not a new dependency; `resend`'s
+     own `webhooks.verify()` is a thin wrapper around the identical call, but would force
+     constructing a `Resend` client with a truthy API key merely to verify a signature,
+     which must succeed or fail independent of whether `AIRBNB_RESEND_API_KEY` is even
+     configured). Unset env var → `503`, nothing processed. Missing header(s), tampered
+     signature, or a stale/future timestamp (Svix's fixed 5-minute tolerance, matching the
+     generic path's own HMAC tolerance) → `401`. Verified before anything is fetched from
+     Resend.
+  2. `AIRBNB_RESEND_API_KEY` — only checked once a verified event's `type` is
+     `email.received` (every other verified event type, e.g. a sending-side
+     `email.bounced` on an account that also sends mail, is `200 { outcome: "ignored" }`,
+     no write). Unset → `503`, nothing fetched.
+  Passing both proves the HTTP call came from Resend and that Resend itself received SOME
+  message addressed to `in.haveninlipa.com` — it says nothing about whether THAT message's
+  content is genuine Airbnb mail; the fetched raw MIME still goes through the exact same
+  DKIM check as any other raw-MIME delivery, via `processAirbnbSyncMessage`'s
+  `webhook_dkim` mode, unchanged from the base decision above.
+- **Fetch/download behavior** (`fetchRawAirbnbEmailFromResend()`): `GET /emails/receiving/
+  {id}` via the installed `resend` SDK (`resend.emails.receiving.get`), then downloads
+  `raw.download_url` — **`https:` URLs only**, anything else is treated as a transient
+  failure without ever calling `fetch()`. The download is read via a streaming reader
+  bounded at **4 MiB**, aborting (not buffering further) the moment it's exceeded.
+- **Failure classification, permanent vs. transient:** a `404` from either the Resend API
+  or the download URL is permanent (`outcome: "ignored"`, `200`, nothing written — the
+  referenced email is simply gone, retrying changes nothing). A `4 MiB`-exceeding download
+  is also permanent, but returned distinctly as `413` (not a silent `200`, so the size
+  problem is visible in Resend's own delivery log) — also nothing written. Everything else
+  — network failure, `429`, any other `4xx`/`5xx`, a missing/invalid/non-`https`
+  `raw.download_url` — is transient (`502`), nothing written, so Resend's own webhook
+  retry logic gets another chance; this mirrors the base decision's existing transient-DNS
+  handling during DKIM verification.
+- **Idempotency needed no new mechanism.** The fetched raw MIME flows through the same
+  `processAirbnbSyncMessage()` call as every other delivery shape, so the existing
+  `ProcessedAirbnbEmail.messageId` unique index (exact redelivery) and
+  `externalReservationCode`-based matching (the same reservation arriving via Resend,
+  a retried Resend delivery, or the IMAP cron) are inherited unchanged — proven at the
+  route level by a test that replays the same `email.received` payload twice.
+- **No PII in logs or responses**, same convention as the base decision, plus a
+  `provider: "resend" | "generic"` label added to every log line (never to the JSON
+  response body) so an operator can tell which branch produced a given log entry without
+  either branch's response shape changing.
+- **New env vars the Owner must add in Vercel** (no value recorded here or anywhere in
+  this repo): `AIRBNB_RESEND_WEBHOOK_SECRET` (the Resend webhook's Svix signing secret)
+  and `AIRBNB_RESEND_API_KEY` (a Resend API key with receiving-email read access).
+  `AIRBNB_INBOUND_WEBHOOK_SECRET` (base decision, still required for the generic branch)
+  is unaffected and unrelated — the three secrets are never interchangeable. Until both
+  Resend env vars are set, every Resend-shaped request is `503` — the branch is inert by
+  construction, same fail-closed posture as the base decision's own gateway secret.
+- **Files added**: `src/lib/airbnb-resend-adapter.ts` (detection, Svix verification,
+  verified-event field extraction, raw-MIME fetch/download),
+  `src/lib/__tests__/airbnb-resend-adapter.test.ts`. **Files changed**:
+  `src/app/api/webhooks/airbnb-email/route.ts` (branch dispatch; the generic path's own
+  logic is unchanged, only factored into a shared `respondForParsedEmail()` helper used by
+  both branches) and its test file (new Resend-branch coverage: valid/invalid/missing/
+  stale signature, missing-secret `503`s, non-`email.received` ignored, raw MIME fetched
+  and DKIM-evaluated, transient-failure retry, duplicate-delivery idempotency, no-PII
+  logging). No change to `src/lib/airbnb-webhook-adapter.ts`,
+  `src/lib/airbnb-webhook-auth.ts`, `src/lib/airbnb-webhook-dkim.ts`, or
+  `processAirbnbSyncMessage` itself.
+- **No migration, no schema change, no database or mailbox connection, no call to the
+  real Resend API** made by this addendum's own work (tests mock `fetch` and the `resend`
+  SDK's `emails.receiving.get`). The daily IMAP cron (DEC-054) remains completely
+  unchanged and stays the backup path.
+
 ### Supersedes
 
 None — additive. Extends DEC-049 (Airbnb email enrichment) and DEC-054 (cron schedule)
-without changing either's decided behavior.
+without changing either's decided behavior. The Resend adapter addendum above extends
+this decision's own provider-neutral receiving endpoint with the one provider-specific
+branch its "Implications" section said would come later — no prior behavior changes.
