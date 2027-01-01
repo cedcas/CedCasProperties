@@ -86,6 +86,8 @@ const WEEKEND_LINKS = {
   barako: "https://blog.haveninlipa.com/lipa-barako-coffee-heritage/",
   rain: "https://blog.haveninlipa.com/indoor-things-to-do-in-lipa-city-when-it-rains/",
   tagaytay: "https://blog.haveninlipa.com/lipa-vs-tagaytay-an-honest-comparison-from-a-host-who-lives-in-lipa/",
+  things: "https://blog.haveninlipa.com/15-best-things-to-do-in-lipa-city-batangas-2026-locals-guide/",
+  maculot: "https://blog.haveninlipa.com/mt-maculot-hiking-guide-2026-trail-tips-routes-where-to-stay-in-lipa/",
 };
 
 const peso = (n: number) => `₱${Math.round(n).toLocaleString("en-PH")}`;
@@ -574,7 +576,8 @@ export default async function StaycationPage() {
                 long.
               </p>
               <p>
-                {lead("Saturday.")} Pick one: {blogLink(WEEKEND_LINKS.taal, "Taal Heritage Town")}, or{" "}
+                {lead("Saturday.")} Pick one: {blogLink(WEEKEND_LINKS.taal, "Taal Heritage Town")},{" "}
+                {blogLink(WEEKEND_LINKS.maculot, "a hike up Mt Maculot")}, or{" "}
                 {blogLink(WEEKEND_LINKS.casa, "Casa de Segunda and the cathedral")} if the
                 weather&rsquo;s against you. Back for the afternoon, out again for{" "}
                 {blogLink(WEEKEND_LINKS.barako, "barako coffee")}.
@@ -586,7 +589,9 @@ export default async function StaycationPage() {
               </p>
               <p>
                 Or ignore all of it and stay in. That&rsquo;s a legitimate use of a staycation and the
-                most common thing our guests actually do.
+                most common thing our guests actually do. For the full list,{" "}
+                {blogLink(WEEKEND_LINKS.things, "our guide to the 15 best things to do in Lipa City")}{" "}
+                has everything above and more.
               </p>
             </div>
           </section>

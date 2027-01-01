@@ -76,6 +76,43 @@ describe("clampSeoTitle", () => {
     );
     expect(clamped).not.toMatch(/[\s,;:–—-]$/);
   });
+
+  it("never ends on a dangling preposition/article/conjunction after the word-boundary cut (2026-12 SEO review)", () => {
+    // Reproduces the live bug: "Mickey-Themed Family Staycation House in Lipa
+    // City — Sleeps 7" clamped to "...House in" because the word-boundary cut
+    // landed right after "in", with no segment separator inside the budget.
+    const clamped = clampSeoTitle("Mickey-Themed Family Staycation House in Lipa City — Sleeps 7");
+    expect(clamped).toBe("Mickey-Themed Family Staycation House");
+    expect((clamped + TITLE_SUFFIX).length).toBeLessThanOrEqual(60);
+    expect(clamped.split(" ").pop()?.toLowerCase()).not.toMatch(
+      /^(in|with|for|and|the|a|of|to|near)$/
+    );
+  });
+
+  it("strips a chain of dangling trailing words, not just the last one", () => {
+    const clamped = clampSeoTitle("A".repeat(30) + " House Near the " + "B".repeat(30));
+    expect(clamped).toBe("A".repeat(30) + " House");
+  });
+
+  it("still cuts at a segment separator inside the budget without invoking the stop-word strip", () => {
+    const long = "Cozy 1BR Haven, " + "x".repeat(50);
+    expect(clampSeoTitle(long)).toBe("Cozy 1BR Haven");
+  });
+
+  it("leaves the other four live property titles unaffected by the stop-word fix", () => {
+    expect(clampSeoTitle("Spacious 2BR Vacation Rental in Lipa City, Batangas — Sleeps 10")).toBe(
+      "Spacious 2BR Vacation Rental in Lipa City"
+    );
+    expect(
+      clampSeoTitle("Cozy 1BR Vacation Rental in Lipa City, Batangas — Fiber WiFi at 500+ Mbps")
+    ).toBe("Cozy 1BR Vacation Rental in Lipa City");
+    expect(clampSeoTitle("Mickey-Themed Family House in Lipa City — Sleeps 11, Bunk Room")).toBe(
+      "Mickey-Themed Family House in Lipa City"
+    );
+    expect(clampSeoTitle("Mickey-Themed Full Family House in Lipa City — Sleeps 15")).toBe(
+      "Mickey-Themed Full Family House in Lipa"
+    );
+  });
 });
 
 describe("HOME_URL", () => {

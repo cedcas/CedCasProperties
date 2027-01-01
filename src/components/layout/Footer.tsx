@@ -138,6 +138,7 @@ export default async function Footer() {
                 ["Guest Reviews",  "/#testimonials", false],
                 ["FAQ",            "/faq",         false],
                 ["Become an Ambassador", "/ambassadors", false],
+                ["Newsletter",     "/newsletter",  false],
                 ["Contact Us",     "/#contact",    false],
                 ["Book a Stay",    "/#cta",        false],
               ].map(([label, href, external]) => (

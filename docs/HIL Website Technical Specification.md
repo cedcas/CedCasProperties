@@ -1,6 +1,12 @@
 # Haven in Lipa — Website Technical Specification
 
-> **Last updated:** 2026-12-06 (B34 guest capacity text + IKEA bed setup, [DEC-044](HIL_DECISIONS.md)
+> **Last updated:** 2027-01-01 (December 2026 SEO review, site items 11/14/16 —
+> `clampSeoTitle()` gains a dangling-trailing-word strip (fixes the live Mickey Sleeps 7 title);
+> home/`/staycation` contextual links to four declining blog guides plus a `/newsletter` footer
+> link; shortened `/ambassadors` and home meta title/description — see the three new "(added
+> 2027-01-01, December SEO review)" subsections alongside the November batch's below; branch
+> `content/seo-dec-review-site-010127`, built on `origin/dev`, committed, not pushed, no PR).
+> Prior: 2026-12-06 (B34 guest capacity text + IKEA bed setup, [DEC-044](HIL_DECISIONS.md)
 > — `Property.maxGuests` already correct in production (Cozy 6, Spacious 10); the guest-
 > facing text and a new `src/lib/b34-capacity-fixes.ts` + TEMPORARY `/api/admin/dev/fix-b34-capacity`
 > route correct the matching DB content — see "B34 guest-capacity/IKEA-bed production
@@ -3735,6 +3741,54 @@ composed with the existing `stripBrandSuffix()` call and upstream of `socialMeta
 path. Does not read or write `Property.seoTitle` in the database — purely a render-time
 transform, same posture as `normalizePricingProse()`. Unit-tested in
 [src/lib/__tests__/seo-metadata.test.ts](../src/lib/__tests__/seo-metadata.test.ts).
+
+### Property-page title clamp: dangling trailing words (added 2027-01-01, December SEO review)
+
+The Jan 1, 2027 crawl found the clamp above still degrading one title badly:
+Mickey Sleeps 7 rendered as `"Mickey-Themed Family Staycation House in | Haven in Lipa"` — the
+word-boundary cut (no segment separator fell inside the 43-char budget for this title) landed
+right after the preposition "in". `clampSeoTitle()` now runs a second pass,
+`stripDanglingTrailingWords()`, after the existing cut-and-trim: it repeatedly removes one
+trailing word at a time while that word is in a short stop-list (`in`, `with`, `for`, `and`,
+`the`, `a`, `of`, `to`, `near`), never emptying the string outright. Mickey Sleeps 7 now clamps to
+`"Mickey-Themed Family Staycation House"` (53 chars rendered) — shorter than before, but it no
+longer ends mid-thought. The other four property titles were re-checked against the new logic
+and render byte-for-byte the same as before this fix (none of their word-boundary cuts land on a
+stop word), so this is additive, not a behavior change for them. Unit-tested in
+[src/lib/__tests__/seo-metadata.test.ts](../src/lib/__tests__/seo-metadata.test.ts), including a
+regression test reproducing the exact live string above and a chained-stop-word case (`"... House
+Near the ..."` → `"... House"`).
+
+### Contextual links to declining blog guides + `/newsletter` inbound link (added 2027-01-01, December SEO review)
+
+The Jan 1, 2027 crawl found `/newsletter` reachable only through the sitemap — no crawled page
+linked to it in static HTML. `Footer.tsx`'s "Quick Links" column now includes a plain `<Link
+href="/newsletter">` entry (server component, so it's in the initial HTML, not client-injected).
+
+The same review found four blog guides losing search traffic (things-to-do, best-lomi, Casa de
+Segunda, Mt Maculot) with thin main-site internal linking. Two fixes, both plain `<a
+href>`/`<Link>` so the links are in static HTML, not client-rendered:
+- **Home** ([src/components/sections/DiscoverLipa.tsx](../src/components/sections/DiscoverLipa.tsx)):
+  a "Planning your Lipa trip?" block under the destination copy, four `target="_blank"` links to
+  all four guides.
+- **`/staycation`** ([src/app/staycation/page.tsx](../src/app/staycation/page.tsx)): the existing
+  `WEEKEND_LINKS` map (already linking lomi and Casa de Segunda in-body) gained `things` and
+  `maculot` entries, woven into the existing "Saturday"/"ignore all of it" prose rather than
+  appended as a separate list — lomi and Casa de Segunda already had in-body links before this
+  session; only things-to-do and Maculot were missing.
+
+### `/ambassadors` and home meta length (added 2027-01-01, December SEO review)
+
+Both were over Google's practical SERP budget: `/ambassadors`' rendered `<title>` was 76 chars and
+its meta description 175; home's meta description was 169. Fixed in
+[src/app/ambassadors/page.tsx](../src/app/ambassadors/page.tsx) (`PAGE_TITLE`/`PAGE_DESCRIPTION`,
+now 54/114 chars rendered) and [src/app/page.tsx](../src/app/page.tsx) (home's `metadata.description`,
+now 134 chars — the separate `og:description` on the same page was already short and untouched).
+Keywords stay up front in both; no rate/promo figures were added (home's description dropped its
+"save 15–20% on platform fees" clause for length — the Airbnb-savings pitch itself is unchanged
+and still lives in `Hero.tsx`, which this session did not touch). Hand-verified against the
+60/155-char budgets; no new automated length-budget test was added (none existed for these two
+pages before this session either).
 
 ### Home canonical / `og:url` trailing slash (added 2026-12-01, November SEO review)
 

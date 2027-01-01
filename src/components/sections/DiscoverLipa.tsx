@@ -66,6 +66,44 @@ export default function DiscoverLipa() {
             >
               <i className="fa-solid fa-map-location-dot" /> Plan Your Visit
             </a>
+
+            {/* Planning your Lipa trip? — contextual links to our declining blog guides */}
+            <div className="mt-10 pt-8 border-t border-[#2C2C2C]/10">
+              <h3 className="font-semibold text-[13px] text-[#2C2C2C] uppercase tracking-[.08em] mb-3">
+                Planning your Lipa trip?
+              </h3>
+              <ul className="flex flex-col gap-2">
+                {[
+                  {
+                    label: "15 Best Things to Do in Lipa City",
+                    href: "https://blog.haveninlipa.com/15-best-things-to-do-in-lipa-city-batangas-2026-locals-guide/",
+                  },
+                  {
+                    label: "Best Lomi in Lipa City",
+                    href: "https://blog.haveninlipa.com/best-lomi-lipa-city/",
+                  },
+                  {
+                    label: "Casa de Segunda, Lipa City",
+                    href: "https://blog.haveninlipa.com/casa-de-segunda-lipa-city/",
+                  },
+                  {
+                    label: "Mt Maculot Hiking Guide",
+                    href: "https://blog.haveninlipa.com/mt-maculot-hiking-guide-2026-trail-tips-routes-where-to-stay-in-lipa/",
+                  },
+                ].map(({ label, href }) => (
+                  <li key={href}>
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 text-[13.5px] text-[#3B5323] hover:text-[#FF5371] font-medium transition-colors duration-200"
+                    >
+                      <i className="fa-solid fa-arrow-right text-[11px]" /> {label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
 
           {/* Satellite Map Card */}

@@ -14,8 +14,9 @@ const homeSocial = socialMetadata({
 
 export const metadata: Metadata = {
   title: "Haven in Lipa — Short-Term Rentals in Lipa City, Batangas",
+  // Kept <=155 chars per the 2026-12 SEO review (was 169).
   description:
-    "Clean, comfortable, and thoughtfully managed short-term rentals in Lipa City, Batangas. Book direct and save 15–20% on platform fees. GCash, BPI & credit cards accepted.",
+    "Clean, comfortable short-term rentals in Lipa City, Batangas. Book direct, skip the platform fees. GCash, BPI & credit cards accepted.",
   // No `alternates.canonical` here — Next's metadata resolver collapses the
   // root path to a bare-origin canonical with no trailing slash no matter
   // what string is given (see HOME_URL's comment in seo-metadata.ts). The
