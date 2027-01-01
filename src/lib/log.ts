@@ -9,7 +9,7 @@ interface LogParams {
   actorRole: "admin" | "manager" | "guest" | "system";
   actorId?: number;
   action: string;
-  module: "properties" | "bookings" | "messages" | "testimonials" | "promo_codes" | "users" | "booking_flow" | "logs" | "guestStays";
+  module: "properties" | "bookings" | "messages" | "testimonials" | "promo_codes" | "users" | "booking_flow" | "logs" | "guestStays" | "payroll";
   target?: string;
   ipAddress?: string;
   metadata?: Record<string, unknown>;

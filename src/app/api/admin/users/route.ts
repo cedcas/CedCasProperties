@@ -59,6 +59,7 @@ export async function POST(req: NextRequest) {
           logs: permissions?.logs ?? false,
           userManagement: permissions?.userManagement ?? false,
           guestStays: permissions?.guestStays ?? false,
+          reports: permissions?.reports ?? false,
         },
       } : undefined,
     },

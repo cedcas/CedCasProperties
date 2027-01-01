@@ -8,7 +8,7 @@
 
 Area: Website, SEO, Blog
 
-Status: Committed locally on `content/seo-dec-review-site-010127`, built on `origin/dev`. Not pushed, no PR (explicit task constraint). No migration, no Haven chat/prompt/property-copy change, no production writes.
+Status: PR to `dev` from `content/seo-dec-review-site-010127`. No migration, no Haven chat/prompt/property-copy change, no production writes.
 
 ### Outcome
 Cedric approved the December 2026 SEO review's batched Claude Code brief (site items 11–16) on 2027-01-01. Six items, three app-side fixes, one plugin artifact, two investigations:
@@ -17,10 +17,44 @@ Cedric approved the December 2026 SEO review's batched Claude Code brief (site i
 - **Item 12 (GA4 attribution, investigation only):** live-`curl`-confirmed the blog's `gtag('config', …)` snippet still carries no `linker` config, so the Nov 2026 cross-domain-linker fix ([DEC-041](HIL_DECISIONS.md)) remains one-sided — most likely why December recorded zero `booking_confirmed`/`check_availability` events on any blog-landing session despite the blog bringing most organic traffic. No code fix exists in this repo (the blog's half is a WordPress theme-head edit or a GA4 Admin setting); flagged for Cedric. The `(not set)` blog landing-page count (25 → 13) remains unexplained, needs a live GA4 DebugView session.
 - **Item 13 (UTM standardization):** re-confirmed `utm_source=launcher`/`utm_source=greeting` are not generated anywhere in this repo (whole-repo grep, zero matches, same method as the November finding) — most likely external, flagged for Cedric. `utm_source=blog&utm_medium=cta` (the blog's article CTA) *is* generated in this repo; fixed in the new `hil-seo` 1.1.13 artifact (below) to `utm_medium=referral`, a GA4-recognized medium — forward-only, doesn't retag already-recorded sessions.
 - **Item 14 (Mickey Sleeps 7 title):** `clampSeoTitle()` (`src/lib/seo-metadata.ts`) could still cut its word-boundary fallback right after a preposition/article/conjunction when no segment separator fell inside the character budget — live on Mickey Sleeps 7 ("...House in | Haven in Lipa"). New `stripDanglingTrailingWords()` pass strips a short stop-word list (`in`, `with`, `for`, `and`, `the`, `a`, `of`, `to`, `near`) from the end after the existing cut; Mickey Sleeps 7 now clamps to "Mickey-Themed Family Staycation House". The other four property titles re-verified byte-for-byte unchanged. Unit-tested.
-- **Item 15 (blog `/properties/*` 404, blog-home image alt):** new `hil-seo` 1.1.13 artifact (`content/seo/runs/010127/`, not uploaded) adds `includes/properties-redirect.php` (301s `blog.haveninlipa.com/properties/*` to the same path on `haveninlipa.com`, working around a `wp_safe_redirect()`/`allowed_redirect_hosts` gotcha for the cross-domain target) and extends `includes/image-alt.php` to also run on the blog homepage (`is_home()`), fixing its featured image's empty `alt`. Both hand-traced only — no `php` CLI available in this sandbox, same limitation as every prior `hil-seo` session.
+- **Item 15 (blog `/properties/*` 404, blog-home image alt):** new `hil-seo` 1.1.13 artifact (`content/seo/runs/010127/`, not uploaded) adds `includes/properties-redirect.php` (301s `blog.haveninlipa.com/properties/*` to the same path on `haveninlipa.com`, working around a `wp_safe_redirect()`/`allowed_redirect_hosts` gotcha for the cross-domain target) and extends `includes/image-alt.php` to also run on the blog homepage (`is_home()`), fixing its featured image's empty `alt`. `php -l` clean and all three plugin tests pass (checked after the Claude Code run).
 - **Item 16 (meta length):** `/ambassadors`' title/description (76/175 chars rendered) and home's description (169 chars) shortened to 54/114/134, keywords up front, no rates/promos added.
 
 No Haven chat code/prompts/knowledge touched. Lint/typecheck clean; `vitest run` clean for every file this session touched (6 pre-existing failures in `src/lib/haven/__tests__/chat-service.test.ts`, unrelated to this branch's diff, left as found per the task's explicit "don't touch Haven chat" instruction). See [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md) for the Cedric-facing next steps and `/workspace/hil-marketing/seo/fixes-2027-01/site-report.md` for the full per-item report.
+
+## 2027-01-01 — Admin Reports: Payroll (Phase 1) (feature/admin-payroll-report-010127)
+
+Area: Website
+
+Status: Built on `feature/admin-payroll-report-010127`, not yet committed/pushed, no PR. New
+migration (additive) — see [DEC-050](HIL_DECISIONS.md) — **not applied to any database.**
+
+### Outcome
+New admin-only `/admin/reports` (Reports) → `/admin/reports/payroll` (Payroll) screen
+replacing the caretaker payroll table Cedric compiled by hand from the Airbnb and HIL
+reports. Built from the existing `GuestStay` registry (UGSR,
+[DEC-045](HIL_DECISIONS.md)) — exactly 7 columns (Confirmation code, Booking date, Start
+date, End date, Nights, Guest, Listing), `M/D/YY` dates, one row per stay per run it touches.
+Two pure modules carry the decision logic: `src/lib/payroll/allocate-nights.ts`
+(`allocateNights()` — the Owner's final long-stay split rule: under 15 nights stays whole in
+its start run, 15+ splits by night date across however many runs it touches, verified
+against all three Owner-given examples) and `src/lib/payroll/row-builder.ts` (column
+sourcing + eligibility: `confirmed`/`completed` only, `cancelled`/`needs_review`/merged-away
+excluded, Original Haven/Mickey listings only). DB-backed read/generate/lock lives in
+`src/lib/payroll-admin.ts`. A new auto-save-and-lock cron (`/api/cron/payroll-runs`, daily
+15:00 UTC, `vercel.json`) locks the 1st-half run on the 15th and the 2nd-half run on the
+month's last day (Manila); the same underlying function also backs the admin
+"Generate/regenerate" (unlocked only) and "backfill a past run" (generate-and-lock) actions,
+so "a locked run never changes" is enforced in exactly one place. New `AdminPermission.reports`
+module (migration `20270101000000_add_payroll_run/`, additive: 1 column + `PayrollRun`/
+`PayrollRunRow` tables) gates the whole section; added to the Users admin screen. Detail page
+has a "Copy table" button producing tab-separated values (header row, stripped
+tabs/newlines) for pasting into Excel/Zoho/Sheets. Lint/typecheck/`vitest run` clean, 60 new
+tests (3 timezone projects × 20 test cases) covering run assignment, the 14/15-night
+boundary, month-end crossings (including Feb 28/29), all three Owner split examples,
+confirmation-code formatting, statuses, `M/D/YY` formatting, TSV output, and the cron's
+date decision. See [docs/claude/HIL_FEAT_Admin_Payroll_Report.md](claude/HIL_FEAT_Admin_Payroll_Report.md)
+for full detail.
 
 ## 2026-12-26 — Schedule the Airbnb email enrichment cron in vercel.json (chore/schedule-airbnb-email-sync-cron)
 

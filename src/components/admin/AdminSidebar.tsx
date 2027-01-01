@@ -16,6 +16,7 @@ const NAV = [
   { href: "/admin/haven-chats",     icon: "fa-comments",         label: "Haven Chats" },
   { href: "/admin/testimonials",    icon: "fa-star",             label: "Testimonials" },
   { href: "/admin/discount-codes",  icon: "fa-tag",              label: "Promo Codes" },
+  { href: "/admin/reports",         icon: "fa-file-invoice-dollar", label: "Reports" },
 ];
 
 const BOTTOM_NAV = [
