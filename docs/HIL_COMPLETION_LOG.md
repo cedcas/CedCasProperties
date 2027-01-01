@@ -4,6 +4,33 @@
 
 ---
 
+## 2027-01-01 — Payroll backfill write-ordering fix, automatic Airbnb-email name backfill, Guest Stays pagination (DEC-053)
+
+Area: Website/Application (UGSR registry, Airbnb email enrichment, admin reporting, admin UI)
+
+Status: Built and tested on `fix/gueststay-name-sync-010127` (from `origin/dev` at `25ba177`, after PR #172/#171 merged), committed locally, not pushed, no PR.
+
+### Outcome
+The Owner ran the DEC-052 payroll backfill on production (29 rows, `normalizeGuestNames: true`, `success: true`) and one upcoming Airbnb stay — its confirmation email arrived in October 2026, older than the email-sync cron's 30-day lookback — still had no guest name. Root-caused by reading the code (no production DB access):
+
+- **A write-ordering bug in `POST /api/admin/reports/payroll/backfill`**: `nameNormalizeCandidates` is loaded in the same pre-transaction read as the Airbnb candidates, so a row the enrich loop just name-filled still shows its OLD stored name to the separate normalize pass. A stored blank of `""`/whitespace/invisible (not literal `null`) normalizes to `{ null, null }`, which differs from the stored value — so the normalize pass planned a second write that landed AFTER the fill in the same `$transaction` (`prisma.$transaction(ops)` runs array entries in order) and reset the name back to `null`. A literal `null`/`null` stored name never triggered this (no diff), which is why DEC-052's own testing didn't catch it.
+- **A second, independent bug**: `isBlankName()` checked only `=== null || === ""`, so a whitespace/invisible-only stored name was treated as "already has a name" and the fill silently never ran.
+- **Fixed**: a new shared `isBlankGuestName()` (`src/lib/guest-name.ts`) is the one definition of "no name on file," used by the payroll route's fill check, its `GET` diagnostic, and the new email-backfill pass below. `planPayrollBackfill()` (`src/lib/payroll/backfill.ts`) now excludes any row the enrich loop already name-filled this run from the normalize pass — the fill value is already fully normalized, so exclusion is equivalent to merging the two writes into one.
+- **The actual "no more console scripts" fix**: `GET /api/cron/sync-airbnb-emails` (every 15 min, production only, unchanged schedule) now also runs a new `runAirbnbNameBackfillPass()` (`src/lib/airbnb-email-sync.ts`) after its regular poll, on every scheduled run after deploy. Pure selection/matching rules in a new `src/lib/airbnb-name-backfill.ts`: selects every non-merged, non-cancelled, name-less Airbnb `GuestStay` row with a reservation code (every upcoming/current stay uncapped, recently-ended up to a 25-row budget); Phase A checks `ProcessedAirbnbEmail.rawExtract` for an already-recorded trusted match (no IMAP); Phase B, for whatever's left, uses a new `searchAirbnbReservationEmailsByCodes()` (`src/lib/airbnb-email-imap.ts`) — one read-only connection for the whole batch, one `SEARCH BODY <code>` per code, no lookback restriction, not gated by the `ProcessedAirbnbEmail` dedupe. Fills ONLY a blank name + blank guestCount, matched by exact confirmation-code equality; never creates/cancels a stay, never touches dates/status, never overwrites a non-blank value, never writes to `ProcessedAirbnbEmail`. Isolated in its own try/catch with its own time budget — a failure in either pass is reported independently.
+- **Guest Stays pagination**: `/admin/guest-stays` showed "52 stays in this view" but rendered only 50 rows with no Previous/Next UI, and its page-number parsing neither rejected a fractional value nor clamped an out-of-range one. A new `resolveGuestStaysPage()` (`src/lib/guest-stay-admin.ts`) fixes both; the page now shows "Showing X–Y of Z · Page P of T" with Previous/Next links preserving the current view/filters.
+
+### Material Changes
+- New: `src/lib/airbnb-name-backfill.ts`, `src/lib/__tests__/airbnb-name-backfill.test.ts`, `src/lib/__tests__/airbnb-email-sync-name-backfill.test.ts`.
+- `src/lib/guest-name.ts` (`isBlankGuestName`), `src/lib/payroll/backfill.ts` (`isBlankName` delegates to it; enrich-filled rows excluded from the normalize pass), `src/app/api/admin/reports/payroll/backfill/route.ts` (`GET` diagnostic).
+- `src/lib/airbnb-email-imap.ts` (`searchAirbnbReservationEmailsByCodes`, shared `parseFetchedAirbnbMessage`), `src/lib/airbnb-email-sync.ts` (`runAirbnbNameBackfillPass`), `src/app/api/cron/sync-airbnb-emails/route.ts` (wires the new pass in, isolated).
+- `src/lib/guest-stay-admin.ts` (`GUEST_STAYS_PAGE_SIZE`, `resolveGuestStaysPage`), `src/app/admin/guest-stays/page.tsx` (pagination UI).
+- ~160 new tests across the files above plus `src/lib/payroll/__tests__/backfill.test.ts`, `src/lib/__tests__/guest-name.test.ts`, `src/lib/__tests__/airbnb-email-imap.test.ts`, `src/lib/__tests__/sync-airbnb-emails-route.test.ts`, `src/lib/__tests__/guest-stay-admin.test.ts`; `npx tsc --noEmit`/lint clean; `vitest run` clean (7806 tests; the same 6 pre-existing `chat-service.test.ts` failures, unrelated, left as found). No migration.
+
+### References
+See [DEC-053](HIL_DECISIONS.md) for the full writeup.
+
+---
+
 ## 2027-01-01 — GuestStay guest-name normalizer + payroll backfill name fixes (DEC-052)
 
 Area: Website/Application (UGSR registry, admin reporting)

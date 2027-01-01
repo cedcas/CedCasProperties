@@ -13,6 +13,7 @@ import {
   planManualGuestStayCreate,
   planMergeGuestStay,
   planResolveNeedsReview,
+  resolveGuestStaysPage,
   validateCredentialRef,
   validateMerge,
   type GuestStayFilterRow,
@@ -38,6 +39,43 @@ function row(overrides: Partial<GuestStayFilterRow> = {}): GuestStayFilterRow {
 }
 
 const TODAY = utc("2026-12-20T00:00:00Z"); // == checkIn in the default fixture → arriving_today
+
+describe("resolveGuestStaysPage", () => {
+  it("defaults to page 1 when no page param is given", () => {
+    expect(resolveGuestStaysPage(undefined, 52, 50)).toBe(1);
+  });
+
+  it("paginates a normal in-range page", () => {
+    expect(resolveGuestStaysPage("2", 52, 50)).toBe(2);
+  });
+
+  it("clamps a fractional page number down to a whole page (truncates, doesn't round)", () => {
+    expect(resolveGuestStaysPage("1.9", 150, 50)).toBe(1);
+  });
+
+  it("falls back to page 1 for a non-numeric value", () => {
+    expect(resolveGuestStaysPage("not-a-number", 52, 50)).toBe(1);
+  });
+
+  it("falls back to page 1 for zero or negative values", () => {
+    expect(resolveGuestStaysPage("0", 52, 50)).toBe(1);
+    expect(resolveGuestStaysPage("-3", 52, 50)).toBe(1);
+  });
+
+  it("clamps an out-of-range page number down to the last valid page", () => {
+    expect(resolveGuestStaysPage("999", 52, 50)).toBe(2);
+  });
+
+  it("is always page 1 when there are no rows at all", () => {
+    expect(resolveGuestStaysPage("5", 0, 50)).toBe(1);
+    expect(resolveGuestStaysPage(undefined, 0, 50)).toBe(1);
+  });
+
+  it("a total that divides evenly into pageSize has no trailing empty page", () => {
+    expect(resolveGuestStaysPage("2", 100, 50)).toBe(2);
+    expect(resolveGuestStaysPage("3", 100, 50)).toBe(2); // clamped — page 3 would be empty
+  });
+});
 
 describe("matchesGuestStayView", () => {
   it("upcoming_arrivals: confirmed + upcoming/arriving_today within the window", () => {

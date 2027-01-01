@@ -18,7 +18,13 @@ const { mockClient, connect, getMailboxLock, search, fetchMock, lockRelease, log
 
 vi.mock("imapflow", () => ({ ImapFlow: vi.fn(() => mockClient) }));
 
-import { fetchAirbnbSyncMessages, isAirbnbSyncConfigured, loadAirbnbSyncEnvConfig, AIRBNB_SYNC_DEFAULT_FOLDER } from "../airbnb-email-imap";
+import {
+  fetchAirbnbSyncMessages,
+  searchAirbnbReservationEmailsByCodes,
+  isAirbnbSyncConfigured,
+  loadAirbnbSyncEnvConfig,
+  AIRBNB_SYNC_DEFAULT_FOLDER,
+} from "../airbnb-email-imap";
 
 const RAW_MESSAGE = [
   "From: Airbnb <automated@airbnb.com>",
@@ -164,5 +170,66 @@ describe("fetchAirbnbSyncMessages — read-only, always", () => {
     expect(msg.authenticationResults).toHaveLength(2);
     expect(msg.receivedSpf).toHaveLength(1);
     expect(msg.dkimSignatureDomains).toEqual(["email.airbnb.com"]);
+  });
+});
+
+describe("searchAirbnbReservationEmailsByCodes (DEC-053) — targeted, read-only, no lookback", () => {
+  it("opens the mailbox read-only and does ONE connect/lock for the whole batch of codes", async () => {
+    search.mockResolvedValue([1]);
+    await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001", "HM00000002"], Date.now() + 10_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(getMailboxLock).toHaveBeenCalledTimes(1);
+    expect(getMailboxLock).toHaveBeenCalledWith(BASE_CONFIG.folder, { readOnly: true });
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it("issues one body SEARCH per code — no `since` date filter at all", async () => {
+    search.mockResolvedValue([1]);
+    await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001", "HM00000002"], Date.now() + 10_000);
+    expect(search).toHaveBeenNthCalledWith(1, { body: "HM00000001" }, { uid: true });
+    expect(search).toHaveBeenNthCalledWith(2, { body: "HM00000002" }, { uid: true });
+  });
+
+  it("returns an empty array (not a missing key) for a code with no matching message", async () => {
+    search.mockResolvedValueOnce([]);
+    const result = await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001"], Date.now() + 10_000);
+    expect(result.get("HM00000001")).toEqual([]);
+  });
+
+  it("returns the parsed message for a matched code", async () => {
+    search.mockResolvedValue([1]);
+    const result = await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001"], Date.now() + 10_000);
+    const messages = result.get("HM00000001");
+    expect(messages).toHaveLength(1);
+    expect(messages?.[0].messageId).toBe("msg1@airbnb.com");
+  });
+
+  it("stops starting new searches once the deadline has passed, but keeps already-found results", async () => {
+    search.mockResolvedValue([1]);
+    const pastDeadline = Date.now() - 1;
+    const result = await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001", "HM00000002"], pastDeadline);
+    expect(search).not.toHaveBeenCalled();
+    expect(result.size).toBe(0);
+  });
+
+  it("never calls a flag-setting/move/delete method on the client", async () => {
+    search.mockResolvedValue([1]);
+    await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001"], Date.now() + 10_000);
+    expect(Object.keys(mockClient).sort()).toEqual(["connect", "fetch", "getMailboxLock", "logout", "search"]);
+  });
+
+  it("always releases the lock and logs out even when search throws", async () => {
+    search.mockImplementation(() => {
+      throw new Error("boom");
+    });
+    await expect(searchAirbnbReservationEmailsByCodes(BASE_CONFIG, ["HM00000001"], Date.now() + 10_000)).rejects.toThrow("boom");
+    expect(lockRelease).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns an empty map without connecting at all when given no codes", async () => {
+    const result = await searchAirbnbReservationEmailsByCodes(BASE_CONFIG, [], Date.now() + 10_000);
+    expect(result.size).toBe(0);
+    expect(connect).not.toHaveBeenCalled();
   });
 });

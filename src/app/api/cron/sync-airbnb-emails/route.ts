@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { isAirbnbSyncConfigured, loadAirbnbSyncEnvConfig, fetchAirbnbSyncMessages } from "@/lib/airbnb-email-imap";
-import { processAirbnbSyncMessage } from "@/lib/airbnb-email-sync";
+import {
+  isAirbnbSyncConfigured,
+  loadAirbnbSyncEnvConfig,
+  fetchAirbnbSyncMessages,
+  searchAirbnbReservationEmailsByCodes,
+} from "@/lib/airbnb-email-imap";
+import { processAirbnbSyncMessage, runAirbnbNameBackfillPass } from "@/lib/airbnb-email-sync";
 
 /**
  * Unified Guest Stay Registry (UGSR) — Phase 5 (P06) Airbnb email enrichment cron.
@@ -23,12 +28,26 @@ import { processAirbnbSyncMessage } from "@/lib/airbnb-email-sync";
  * decision, 2026-12-26) — same cadence as sync-external-calendars/poll-email-replies.
  * Vercel Cron runs on the production deployment only and sends
  * `Authorization: Bearer $CRON_SECRET` itself.
+ *
+ * After the regular poll, this route also runs `runAirbnbNameBackfillPass` (DEC-053): fills a
+ * blank guest name/guest count on an existing name-less Airbnb `GuestStay` row from an OLDER
+ * reservation email the regular `since`-bounded poll will never revisit. It is isolated in
+ * its own try/catch with its own IMAP connection — a failure there never turns a successful
+ * regular sync into a 500, and a regular-sync failure never prevents this pass from still
+ * being attempted (it runs on the next scheduled invocation regardless either way).
  */
 export const maxDuration = 60;
 
 // Leaves headroom under `maxDuration` for IMAP connect/search/fetch overhead and a clean
 // logout — processing stops picking up new messages once this elapses, never mid-write.
 const TIME_BUDGET_MS = 45_000;
+
+// Hard ceiling (from request start) for the name-backfill pass — leaves 5s headroom under
+// `maxDuration` for its own connect/search/fetch/logout after whatever the regular poll
+// above already spent. If there's no budget left when the regular poll finishes, the pass is
+// skipped entirely for this run (it'll get another chance in 15 minutes) rather than risk a
+// timeout mid-write.
+const NAME_BACKFILL_DEADLINE_MS = 55_000;
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -48,6 +67,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ skipped: true, reason: "not_configured" });
   }
 
+  const requestStart = Date.now();
   const counts = {
     fetched: 0,
     processed: 0,
@@ -60,6 +80,15 @@ export async function GET(req: NextRequest) {
     ignored: 0,
   };
 
+  /** Never log/return `err.message`: for an IMAP or DB connection failure it can carry
+   *  host/user/credential details. Only the error name and (string) code, if any. */
+  function safeErrInfo(err: unknown): { name: string; code?: string } {
+    const name = err instanceof Error ? err.name : "UnknownError";
+    const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : undefined;
+    return code ? { name, code } : { name };
+  }
+
+  let mainSyncFailed = false;
   try {
     const messages = await fetchAirbnbSyncMessages(config, async (messageIds) => {
       const rows = await prisma.processedAirbnbEmail.findMany({
@@ -113,17 +142,42 @@ export async function GET(req: NextRequest) {
           break;
       }
     }
-
-    console.log("[cron] sync-airbnb-emails:", counts);
-    return NextResponse.json(counts);
   } catch (err) {
-    // Never log/return err.message: for an IMAP or DB connection failure it can carry
-    // host/user/credential details. Log only the error name and (string) code, if any.
-    const name = err instanceof Error ? err.name : "UnknownError";
-    const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : undefined;
-    console.error("[cron] sync-airbnb-emails failed:", { name, code });
-    return NextResponse.json({ error: "sync_failed" }, { status: 500 });
+    mainSyncFailed = true;
+    console.error("[cron] sync-airbnb-emails failed:", safeErrInfo(err));
   }
+
+  // DEC-053: the name/guest-count backfill pass — isolated from the regular poll above. Its
+  // own failure never turns a successful regular sync into a 500 (caught here, reported as
+  // `nameBackfill.error`), and a regular-sync failure above never prevents this from still
+  // being attempted — the two read/write entirely disjoint data (this pass never re-reads or
+  // re-writes anything the loop above touched) so there's no ordering dependency between them.
+  let nameBackfill: Record<string, unknown>;
+  const remainingBudgetMs = requestStart + NAME_BACKFILL_DEADLINE_MS - Date.now();
+  if (remainingBudgetMs <= 0) {
+    nameBackfill = { skipped: true, reason: "time_budget" };
+  } else {
+    try {
+      const outcome = await runAirbnbNameBackfillPass(
+        prisma,
+        { mode: config.mode, allowedForwarders: config.allowedForwarders },
+        (codes, deadlineMs) => searchAirbnbReservationEmailsByCodes(config, codes, deadlineMs),
+        new Date(),
+        Date.now() + remainingBudgetMs
+      );
+      nameBackfill = { ...outcome };
+    } catch (err) {
+      console.error("[cron] sync-airbnb-emails name-backfill pass failed:", safeErrInfo(err));
+      nameBackfill = { error: true };
+    }
+  }
+
+  console.log("[cron] sync-airbnb-emails:", counts, "nameBackfill:", nameBackfill);
+
+  if (mainSyncFailed) {
+    return NextResponse.json({ error: "sync_failed", nameBackfill }, { status: 500 });
+  }
+  return NextResponse.json({ ...counts, nameBackfill });
 }
 
 export async function POST(req: NextRequest) {

@@ -104,6 +104,18 @@ export function normalizeGuestName(name: string | null | undefined): string | nu
 }
 
 /**
+ * True when a name is `null`/`undefined`, empty, or contains only whitespace/invisible
+ * characters once normalized — the single definition of "no name on file" (DEC-053), used
+ * everywhere a write path decides whether a name field is blank enough to fill. Before this,
+ * call sites each wrote their own `=== null || === ""` check, which treats a
+ * whitespace/invisible-only value (e.g. a lone U+200B) as "already has a name" and silently
+ * skips filling it.
+ */
+export function isBlankGuestName(name: string | null | undefined): boolean {
+  return normalizeGuestName(name) === null;
+}
+
+/**
  * Splits "Jane Doe" into { first: "Jane", last: "Doe" }; a single word has no last name. The
  * registry-wide convention: the LAST whitespace-separated token is the last name, everything
  * before it is the first name. Moved here (from guest-stay.ts) so this module can re-split a

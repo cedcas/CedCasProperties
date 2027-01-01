@@ -375,6 +375,44 @@ describe("planPayrollBackfill — guest-name fill / mismatch / normalize (DEC-05
     expect(result.nameNormalize).toHaveLength(0);
   });
 
+  // DEC-053 regression: a row with stored empty-string ("") names, matched and name-filled by
+  // the enrich loop, must never have that fill clobbered by a stale-read normalize write in
+  // the same plan/transaction. Before the fix, `nameNormalizeCandidates` (loaded before any
+  // write) still showed the OLD "" values, `normalizeGuestNamePair("", "")` resolves to
+  // `{ null, null }` (a "diff" against the stored ""), and the resulting nameNormalize item
+  // landed AFTER airbnbEnrich in the transaction's op list — silently erasing the just-filled
+  // name.
+  it("never plans a normalize write for a row the enrich loop just name-filled this run (empty-string stored name)", () => {
+    const stays = validate([stayInput({ guestName: "Guest A" })]);
+    const existing = airbnbCandidate({ id: 77, externalReservationCode: "HM00000001", guestFirstName: "", guestLastName: "" });
+    // The caller loads nameNormalizeCandidates from the SAME pre-write DB read as airbnbCandidates
+    // — so the stale "" values show up here too.
+    const staleNormalizeRow = normalizeCandidate({ id: 77, guestFirstName: "", guestLastName: "", externalReservationCode: "HM00000001" });
+    const result = plan(stays, { airbnbCandidates: [existing], nameNormalizeCandidates: [staleNormalizeRow] });
+    expect(result.airbnbEnrich).toHaveLength(1);
+    expect(result.airbnbEnrich[0].nameFilled).toBe(true);
+    expect(result.airbnbEnrich[0].data).toMatchObject({ guestFirstName: "Guest", guestLastName: "A" });
+    // The critical assertion: no second write plans to touch guest stay 77's name.
+    expect(result.nameNormalize.find((i) => i.guestStayId === 77)).toBeUndefined();
+  });
+
+  it("isBlankName treats a whitespace/invisible-only stored name as blank, so the fill still happens", () => {
+    const stays = validate([stayInput({ guestName: "Guest A" })]);
+    // U+200B zero-width space only — not null, not "", but blank once normalized.
+    const existing = airbnbCandidate({ id: 78, externalReservationCode: "HM00000001", guestFirstName: "​", guestLastName: " " });
+    const result = plan(stays, { airbnbCandidates: [existing] });
+    expect(result.airbnbEnrich).toHaveLength(1);
+    expect(result.airbnbEnrich[0].nameFilled).toBe(true);
+    expect(result.airbnbEnrich[0].data).toMatchObject({ guestFirstName: "Guest", guestLastName: "A" });
+  });
+
+  it("a normalize-only row (not matched by any stay this run) still gets normalized as before", () => {
+    const row = normalizeCandidate({ id: 99, guestFirstName: "GUEST", guestLastName: "C" });
+    const result = plan([], { nameNormalizeCandidates: [row] });
+    expect(result.nameNormalize).toHaveLength(1);
+    expect(result.nameNormalize[0]).toMatchObject({ guestStayId: 99, after: { guestFirstName: "Guest", guestLastName: "C" } });
+  });
+
   it("the universal normalize pass runs over nameNormalizeCandidates and is bound into planHash", () => {
     const row = normalizeCandidate({ guestFirstName: "NiÑA", guestLastName: "Maranan" });
     const withNormalize = plan([], { nameNormalizeCandidates: [row] });

@@ -3,7 +3,26 @@
  * synthetic placeholder names are used here, per the task's hard privacy rule.
  */
 import { describe, expect, it } from "vitest";
-import { normalizeGuestName, normalizeGuestNamePair, splitGuestName } from "@/lib/guest-name";
+import { isBlankGuestName, normalizeGuestName, normalizeGuestNamePair, splitGuestName } from "@/lib/guest-name";
+
+describe("isBlankGuestName (DEC-053)", () => {
+  it("treats null, undefined, and empty string as blank", () => {
+    expect(isBlankGuestName(null)).toBe(true);
+    expect(isBlankGuestName(undefined)).toBe(true);
+    expect(isBlankGuestName("")).toBe(true);
+  });
+
+  it("treats whitespace-only and invisible-character-only strings as blank", () => {
+    expect(isBlankGuestName("   ")).toBe(true);
+    expect(isBlankGuestName("​")).toBe(true);
+    expect(isBlankGuestName("⁨⁩")).toBe(true);
+  });
+
+  it("treats any real name as not blank", () => {
+    expect(isBlankGuestName("Guest A")).toBe(false);
+    expect(isBlankGuestName("A")).toBe(false);
+  });
+});
 
 describe("normalizeGuestName", () => {
   it("returns null for null/undefined/empty input", () => {

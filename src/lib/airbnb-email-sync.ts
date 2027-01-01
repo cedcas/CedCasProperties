@@ -5,6 +5,11 @@
  * extract, match, write. Called once per fetched email by the cron route
  * (src/app/api/cron/sync-airbnb-emails/route.ts), oldest message first.
  *
+ * `runAirbnbNameBackfillPass` (DEC-053) is a SECOND, independent entry point the same cron
+ * calls afterward: fills a blank guest name/guest count on an EXISTING name-less Airbnb
+ * `GuestStay` row from an older reservation email the regular poll above will never revisit
+ * (it's `since`-bounded; this isn't). See its own doc comment and src/lib/airbnb-name-backfill.ts.
+ *
  * ONE-WAY INVARIANT (DEC-049): reads/writes only `GuestStay` and `ProcessedAirbnbEmail`,
  * plus a read-only `Property.slug` lookup — never `Booking`, `AvailabilityBlock`, or
  * `ExternalCalendarEvent`. Must never be imported by availability.ts,
@@ -16,9 +21,9 @@ import "server-only";
 import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { toUtcMidnight } from "@/lib/dates";
+import { toUtcMidnight, todayInManila } from "@/lib/dates";
 import { logAction } from "@/lib/log";
-import { isAmbiguityNeedsReviewReason, parseFieldProvenance } from "@/lib/guest-stay";
+import { computeDataCompleteness, isAmbiguityNeedsReviewReason, parseFieldProvenance, serializeFieldProvenance } from "@/lib/guest-stay";
 import { classifyAirbnbEmail, extractAirbnbEmailFields, type AirbnbEmailClassification } from "@/lib/airbnb-email";
 import {
   evaluateAirbnbEmailAuthenticity,
@@ -30,6 +35,13 @@ import {
   type AirbnbEmailCandidateRow,
   type AirbnbEmailPlan,
 } from "@/lib/airbnb-email-match";
+import {
+  emailMatchesCandidateCode,
+  planNameBackfillFill,
+  selectNameBackfillCandidates,
+  type NameBackfillCandidateRow,
+} from "@/lib/airbnb-name-backfill";
+import type { AirbnbSyncRawMessage } from "@/lib/airbnb-email-imap";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -407,4 +419,235 @@ export async function processAirbnbSyncMessage(
   });
 
   return { outcome, classification, skippedAlreadyProcessed: false, needsReview: needsReviewForAction(plan) };
+}
+
+// ── Automatic guest-name backfill (DEC-053) ─────────────────────────────────────────────────
+//
+// A second, independent entry point called by the same cron right after the regular poll
+// above. Fills ONLY a blank guestFirstName+guestLastName pair (and, incidentally, a blank
+// guestCount from the same matched email) on an EXISTING non-cancelled Airbnb GuestStay row
+// that already carries a reservation code — never creates/cancels a stay, never touches dates
+// or reservationStatus. See src/lib/airbnb-name-backfill.ts for the pure selection/matching
+// rules this drives.
+
+const NAME_BACKFILL_CANDIDATE_SELECT = {
+  id: true,
+  propertyId: true,
+  externalReservationCode: true,
+  checkInDate: true,
+  checkOutDate: true,
+  guestFirstName: true,
+  guestLastName: true,
+  guestPhone: true,
+  guestEmail: true,
+  guestCount: true,
+  reservationStatus: true,
+  sourceChannel: true,
+  mergedIntoStayId: true,
+  fieldProvenance: true,
+} satisfies Prisma.GuestStaySelect;
+
+type NameBackfillCandidateDbRow = NameBackfillCandidateRow & {
+  guestPhone: string | null;
+  guestEmail: string | null;
+  fieldProvenance: string | null;
+};
+
+interface StoredAirbnbEmailExtract {
+  auth?: string;
+  reservationCode?: string | null;
+  guestFirstName?: string | null;
+  guestLastName?: string | null;
+  guestCount?: number | null;
+}
+
+/** Same defensive contract as `parseFieldProvenance`/`safeParseProvenanceRaw` elsewhere in
+ *  this module family — malformed/missing JSON is never a crash, just "nothing usable here." */
+function parseStoredRawExtract(raw: string | null): StoredAirbnbEmailExtract | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as StoredAirbnbEmailExtract) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the fill (if any) and logs a count-only AdminLog entry. Returns whether it actually
+ *  wrote anything — a candidate whose matched email carried no fillable field (e.g. a
+ *  cancellation with no name line at all) is not a "fill." */
+async function applyNameBackfillFill(
+  db: Db,
+  candidate: NameBackfillCandidateDbRow,
+  fields: { guestFirstName: string | null; guestLastName: string | null; guestCount: number | null },
+  now: Date
+): Promise<boolean> {
+  const fillPlan = planNameBackfillFill(candidate, {
+    reservationCode: candidate.externalReservationCode,
+    guestFirstName: fields.guestFirstName,
+    guestLastName: fields.guestLastName,
+    guestCount: fields.guestCount,
+  });
+  if (!fillPlan) return false;
+
+  const provenance = parseFieldProvenance(candidate.fieldProvenance);
+  const verifiedEntry = { source: "airbnb_email" as const, verified: false };
+  if (fillPlan.guestFirstName !== undefined) provenance.guestFirstName = verifiedEntry;
+  if (fillPlan.guestLastName !== undefined) provenance.guestLastName = verifiedEntry;
+  if (fillPlan.guestCount !== undefined) provenance.guestCount = verifiedEntry;
+
+  const effectiveFirst = fillPlan.guestFirstName !== undefined ? fillPlan.guestFirstName : candidate.guestFirstName;
+  const effectiveLast = fillPlan.guestLastName !== undefined ? fillPlan.guestLastName : candidate.guestLastName;
+  const effectiveCount = fillPlan.guestCount !== undefined ? fillPlan.guestCount : candidate.guestCount;
+
+  await db.guestStay.update({
+    where: { id: candidate.id },
+    data: {
+      ...fillPlan,
+      dataCompletenessStatus: computeDataCompleteness({
+        guestFirstName: effectiveFirst,
+        guestLastName: effectiveLast,
+        guestPhone: candidate.guestPhone,
+        guestEmail: candidate.guestEmail,
+        guestCount: effectiveCount,
+        hasReservationCode: !!candidate.externalReservationCode,
+      }),
+      fieldProvenance: serializeFieldProvenance(provenance),
+      lastSyncedFromSourceAt: now,
+    },
+  });
+
+  await logAction({
+    actor: "system",
+    actorRole: "system",
+    action: "Filled guest name/guest count on an existing Airbnb stay from a reservation email (name backfill)",
+    module: "guestStays",
+    target: String(candidate.id),
+    metadata: { source: "airbnb_email_name_backfill" },
+  });
+
+  return true;
+}
+
+export interface AirbnbNameBackfillOutcome {
+  candidatesConsidered: number;
+  filledFromStoredExtract: number;
+  filledFromEmailSearch: number;
+  noMatch: number;
+}
+
+/**
+ * Runs the full name-backfill pass: selects candidates, tries the cheap DB-only
+ * `ProcessedAirbnbEmail.rawExtract` shortcut first, then falls back to a targeted IMAP search
+ * (`searchByCodes`, injected so this stays testable with a fake) for whatever's still blank.
+ * Never throws on a single candidate's bad data — a malformed stored extract or an
+ * unauthenticated/unmatched email is just "no fill for this one," not a reason to stop.
+ */
+export async function runAirbnbNameBackfillPass(
+  db: Db,
+  config: AirbnbSyncConfig,
+  searchByCodes: (codes: string[], deadlineMs: number) => Promise<Map<string, AirbnbSyncRawMessage[]>>,
+  now: Date,
+  deadlineMs: number
+): Promise<AirbnbNameBackfillOutcome> {
+  const outcome: AirbnbNameBackfillOutcome = {
+    candidatesConsidered: 0,
+    filledFromStoredExtract: 0,
+    filledFromEmailSearch: 0,
+    noMatch: 0,
+  };
+
+  const rows = (await db.guestStay.findMany({
+    where: { sourceChannel: "airbnb", mergedIntoStayId: null, reservationStatus: { not: "cancelled" } },
+    select: NAME_BACKFILL_CANDIDATE_SELECT,
+  })) as NameBackfillCandidateDbRow[];
+
+  const candidates = selectNameBackfillCandidates(rows, todayInManila(now));
+  outcome.candidatesConsidered = candidates.length;
+  if (candidates.length === 0) return outcome;
+
+  // Phase A — cheap, IMAP-free: a trusted email for this exact code may already be recorded
+  // (e.g. it was within the lookback window at some point but never carried a match at the
+  // time). `rawExtract` is freeform text, not JSON-queryable — `contains` is a LIKE scan, fine
+  // at this table's real-world size.
+  const codes = candidates.map((c) => c.externalReservationCode!.trim());
+  const remembered = await db.processedAirbnbEmail.findMany({
+    where: { OR: codes.map((code) => ({ rawExtract: { contains: code } })) },
+    select: { rawExtract: true },
+  });
+  const extractByCode = new Map<string, StoredAirbnbEmailExtract>();
+  for (const row of remembered) {
+    const extract = parseStoredRawExtract(row.rawExtract);
+    if (!extract || extract.auth !== "trusted" || !extract.reservationCode) continue;
+    if (!extract.guestFirstName && !extract.guestLastName) continue;
+    const key = extract.reservationCode.trim().toLowerCase();
+    if (!extractByCode.has(key)) extractByCode.set(key, extract);
+  }
+
+  const stillNeeded: NameBackfillCandidateDbRow[] = [];
+  for (const candidate of candidates) {
+    const key = candidate.externalReservationCode!.trim().toLowerCase();
+    const extract = extractByCode.get(key);
+    const didFill =
+      extract &&
+      (await applyNameBackfillFill(
+        db,
+        candidate,
+        { guestFirstName: extract.guestFirstName ?? null, guestLastName: extract.guestLastName ?? null, guestCount: extract.guestCount ?? null },
+        now
+      ));
+    if (didFill) {
+      outcome.filledFromStoredExtract++;
+    } else {
+      stillNeeded.push(candidate);
+    }
+  }
+  if (stillNeeded.length === 0) return outcome;
+
+  // Phase B — targeted IMAP search, no lookback limit, no ProcessedAirbnbEmail dedupe
+  // consultation (see airbnb-email-imap.ts's searchAirbnbReservationEmailsByCodes comment).
+  const searchCodes = stillNeeded.map((c) => c.externalReservationCode!.trim());
+  const messagesByCode = await searchByCodes(searchCodes, deadlineMs);
+
+  for (const candidate of stillNeeded) {
+    const code = candidate.externalReservationCode!.trim();
+    const messages = messagesByCode.get(code) ?? [];
+    let filled = false;
+
+    for (const message of messages) {
+      const authInput: AirbnbEmailAuthInput = {
+        mode: config.mode,
+        fromAddress: message.fromAddress,
+        returnPath: message.returnPath,
+        authenticationResults: message.authenticationResults,
+        receivedSpf: message.receivedSpf,
+        dkimSignatureDomains: message.dkimSignatureDomains,
+        originalFromAddress: message.originalFromAddress,
+        allowedForwarders: config.allowedForwarders,
+      };
+      if (!evaluateAirbnbEmailAuthenticity(authInput).trusted) continue;
+
+      const classification = classifyAirbnbEmail(message.subject, message.bodyText);
+      if (classification === "unknown") continue;
+      const fields = extractAirbnbEmailFields(classification, message.subject, message.bodyText, message.emailDate);
+      if (
+        !emailMatchesCandidateCode(
+          { reservationCode: fields.reservationCode, guestFirstName: fields.guestFirstName, guestLastName: fields.guestLastName, guestCount: fields.guestCount },
+          code
+        )
+      ) {
+        continue;
+      }
+
+      if (await applyNameBackfillFill(db, candidate, fields, now)) {
+        filled = true;
+        break;
+      }
+    }
+
+    if (filled) outcome.filledFromEmailSearch++;
+    else outcome.noMatch++;
+  }
+
+  return outcome;
 }
