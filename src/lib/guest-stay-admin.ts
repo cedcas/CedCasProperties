@@ -14,6 +14,7 @@
  */
 
 import { toUtcMidnight } from "@/lib/dates";
+import { normalizeGuestNamePair } from "@/lib/guest-name";
 import { getHouseForSlug, checkOutInstant, MANILA_UTC_OFFSET_HOURS, type HouseCode } from "@/lib/property-house-hours";
 import {
   computeOccupancyStatus,
@@ -255,6 +256,15 @@ export function planAdminGuestDetailsUpdate(
     delete provenance[field];
   }
 
+  // DEC-052: normalize the name on every write — every admin "updateDetails" save rewrites
+  // the full contact-field set (changed or not), so this opportunistically fixes a stale
+  // un-normalized value even on an edit that didn't touch the name itself. Provenance is
+  // untouched here (only the stored casing/formatting changes, never the verified/source
+  // facts set by the loop above).
+  const normalizedName = normalizeGuestNamePair(next.guestFirstName, next.guestLastName);
+  next.guestFirstName = normalizedName.firstName;
+  next.guestLastName = normalizedName.lastName;
+
   return {
     ...next,
     dataCompletenessStatus: computeDataCompleteness({
@@ -487,9 +497,10 @@ export function planManualGuestStayCreate(
 
   const nowIso = now.toISOString();
   const provenance: FieldProvenanceMap = {};
+  const normalizedManualName = normalizeGuestNamePair(input.guestFirstName, input.guestLastName);
   const contact: GuestStayContactFields = {
-    guestFirstName: input.guestFirstName ?? null,
-    guestLastName: input.guestLastName ?? null,
+    guestFirstName: normalizedManualName.firstName,
+    guestLastName: normalizedManualName.lastName,
     guestPhone: input.guestPhone ?? null,
     guestEmail: input.guestEmail ?? null,
     guestCount: input.guestCount ?? null,

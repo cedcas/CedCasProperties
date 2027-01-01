@@ -14,6 +14,13 @@
 
 import { toUtcMidnight, nightsBetween } from "@/lib/dates";
 import { getHouseForSlug, checkInInstant, checkOutInstant, type HouseCode } from "@/lib/property-house-hours";
+import { normalizeGuestName, splitGuestName } from "@/lib/guest-name";
+
+// Re-exported for backward compatibility — every existing import of `splitGuestName` from
+// this module (payroll/backfill.ts, etc.) keeps working. The canonical definition moved to
+// guest-name.ts (DEC-052) so it can be shared with normalizeGuestNamePair without a circular
+// import back into this file.
+export { splitGuestName };
 
 // ── Occupancy status (§4.1) ─────────────────────────────────────────────────
 
@@ -251,15 +258,6 @@ export interface GuestStayWritePayload {
   lastSyncedFromSourceAt: Date;
 }
 
-/** Splits "Jane Doe" into { first: "Jane", last: "Doe" }; a single word has no last name. */
-export function splitGuestName(guestName: string): { first: string | null; last: string | null } {
-  const trimmed = guestName.trim().replace(/\s+/g, " ");
-  if (!trimmed) return { first: null, last: null };
-  const parts = trimmed.split(" ");
-  if (parts.length === 1) return { first: parts[0], last: null };
-  return { first: parts.slice(0, -1).join(" "), last: parts[parts.length - 1] };
-}
-
 const CONTACT_FIELDS: readonly ProvenanceField[] = [
   "guestFirstName",
   "guestLastName",
@@ -281,7 +279,10 @@ export function planGuestStayFromBooking(
   existing: ExistingGuestStayContactFields | null,
   now: Date = new Date()
 ): GuestStayWritePayload {
-  const { first, last } = splitGuestName(booking.guestName);
+  // DEC-052: normalize the raw Booking.guestName string before splitting, so the GuestStay
+  // projection's first/last name is always proper-cased — Booking.guestName itself is left
+  // untouched (it is not this registry's to rewrite).
+  const { first, last } = splitGuestName(normalizeGuestName(booking.guestName) ?? "");
   const existingProvenance = parseFieldProvenance(existing?.fieldProvenance);
   const isVerified = (field: ProvenanceField) => existingProvenance[field]?.verified === true;
 

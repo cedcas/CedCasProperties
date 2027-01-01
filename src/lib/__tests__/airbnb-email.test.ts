@@ -198,9 +198,9 @@ describe("extractGuestNameFromEmail", () => {
     });
   });
 
-  it("extracts from a modification body headline", () => {
+  it("extracts from a modification body headline, normalized (DEC-052) rather than left ALL-CAPS", () => {
     expect(extractGuestNameFromEmail("Reservation updated", "GUEST A AGREED TO CHANGE THEIR RESERVATION")).toEqual({
-      firstName: "GUEST",
+      firstName: "Guest",
       lastName: "A",
     });
   });
@@ -355,7 +355,7 @@ describe("extractAirbnbEmailFields — full templates", () => {
     const body = ["GUEST A AGREED TO CHANGE THEIR RESERVATION", "Cozy 1BR Haven | Pool & Netflix", "", CODE_URL].join("\n");
     const fields = extractAirbnbEmailFields("modification", subject, body, emailDate);
     expect(fields.reservationCode).toBe(CODE);
-    expect(fields.guestFirstName).toBe("GUEST");
+    expect(fields.guestFirstName).toBe("Guest"); // normalized from ALL-CAPS (DEC-052)
     expect(fields.checkInDate).toBeNull();
     expect(fields.checkOutDate).toBeNull();
     expect(fields.guestCount).toBeNull();

@@ -6,8 +6,10 @@
 import { describe, expect, it } from "vitest";
 import {
   PayrollBackfillValidationError,
+  planGuestNameNormalization,
   planPayrollBackfill,
   validatePayrollBackfillRequest,
+  type NameNormalizeCandidateRow,
   type PayrollBackfillAirbnbCandidateRow,
   type PayrollBackfillBookingRow,
 } from "../backfill";
@@ -126,11 +128,16 @@ function airbnbCandidate(overrides: Partial<PayrollBackfillAirbnbCandidateRow> =
     checkInDate: new Date("2026-12-08T00:00:00Z"),
     checkOutDate: new Date("2026-12-09T00:00:00Z"),
     externalReservationCode: null,
-    guestFirstName: null,
-    guestLastName: null,
+    // Matches the default stayInput()'s guestName ("Guest A") so tests unrelated to DEC-052's
+    // name-fill/mismatch behavior don't incidentally trigger it — see the dedicated
+    // "guest-name fill/mismatch" describe block below for that behavior's own tests.
+    guestFirstName: "Guest",
+    guestLastName: "A",
     guestPhone: null,
     guestEmail: null,
-    guestCount: null,
+    // Matches the default stayInput()'s guestCount (2) for the same reason as the name
+    // fields above.
+    guestCount: 2,
     reservationStatus: "confirmed",
     fieldProvenance: null,
     ...overrides,
@@ -144,6 +151,8 @@ function plan(stays: ReturnType<typeof validatePayrollBackfillRequest>["stays"],
     bookingLookup: new Map(),
     missingDirectBookingCandidates: [],
     includeMissingDirectBookings: true,
+    normalizeGuestNames: true,
+    nameNormalizeCandidates: [],
     actorId: 1,
     now: new Date("2027-01-01T00:00:00Z"),
     ...overrides,
@@ -289,6 +298,140 @@ describe("planPayrollBackfill — Airbnb enrich / skip / conflict", () => {
     const result = plan(stays, { airbnbCandidates: [existing] });
     expect(result.airbnbConflict).toHaveLength(2);
     expect(result.airbnbEnrich).toHaveLength(0);
+  });
+});
+
+describe("planPayrollBackfill — guest-name fill / mismatch / normalize (DEC-052)", () => {
+  it("fills an empty name from the payload on a matched row", () => {
+    const stays = validate([stayInput({ guestName: "Guest A" })]);
+    const existing = airbnbCandidate({ id: 77, externalReservationCode: "HM00000001", guestFirstName: null, guestLastName: null });
+    const result = plan(stays, { airbnbCandidates: [existing] });
+    expect(result.airbnbEnrich).toHaveLength(1);
+    const item = result.airbnbEnrich[0];
+    expect(item.nameFilled).toBe(true);
+    expect(item.data).toMatchObject({ guestFirstName: "Guest", guestLastName: "A" });
+  });
+
+  it("fills an empty guestCount from the payload on a matched row", () => {
+    const stays = validate([stayInput({ guestCount: 4 })]);
+    const existing = airbnbCandidate({ id: 77, externalReservationCode: "HM00000001", guestCount: null });
+    const result = plan(stays, { airbnbCandidates: [existing] });
+    expect(result.airbnbEnrich).toHaveLength(1);
+    const item = result.airbnbEnrich[0];
+    expect(item.countFilled).toBe(true);
+    expect(item.data.guestCount).toBe(4);
+  });
+
+  it("never overwrites a non-empty name that differs from the payload — reports a mismatch instead", () => {
+    const stays = validate([stayInput({ guestName: "Guest B" })]);
+    const existing = airbnbCandidate({
+      id: 77,
+      externalReservationCode: "HM00000001",
+      guestFirstName: "Guest",
+      guestLastName: "A",
+    });
+    const result = plan(stays, { airbnbCandidates: [existing] });
+    expect(result.airbnbNameMismatch).toHaveLength(1);
+    expect(result.airbnbNameMismatch[0]).toMatchObject({
+      existingId: 77,
+      existingName: { guestFirstName: "Guest", guestLastName: "A" },
+      payloadName: { guestFirstName: "Guest", guestLastName: "B" },
+    });
+    // The skip/enrich item itself is never written with the payload's differing name.
+    const item = result.airbnbEnrich[0] ?? result.airbnbSkip[0];
+    expect("data" in item ? item.data : {}).not.toHaveProperty("guestFirstName");
+    expect("data" in item ? item.data : {}).not.toHaveProperty("guestLastName");
+  });
+
+  it("a matched row whose name already agrees with the payload is not flagged a mismatch", () => {
+    const stays = validate([stayInput({ guestName: "Guest A", listing: undefined, bookingDate: undefined })]);
+    const existing = airbnbCandidate({ id: 77, externalReservationCode: "HM00000001" });
+    const result = plan(stays, { airbnbCandidates: [existing] });
+    expect(result.airbnbNameMismatch).toHaveLength(0);
+    expect(result.airbnbSkip[0].nameMismatch).toBe(false);
+  });
+
+  it("normalizeGuestNames: false disables fill and mismatch reporting", () => {
+    const stays = validate([stayInput({ guestName: "Guest B", bookingDate: undefined, listing: undefined })]);
+    const existing = airbnbCandidate({
+      id: 77,
+      externalReservationCode: "HM00000001",
+      guestFirstName: "Guest",
+      guestLastName: "A",
+    });
+    const result = plan(stays, { airbnbCandidates: [existing], normalizeGuestNames: false });
+    expect(result.airbnbNameMismatch).toHaveLength(0);
+    // Nothing else differs (code/dates/status already match, booked-on/listing withheld), so
+    // with the feature off this is a true no-op skip — the differing payload name never even
+    // surfaces as a mismatch.
+    expect(result.airbnbEnrich).toHaveLength(0);
+    expect(result.airbnbSkip).toHaveLength(1);
+    expect(result.airbnbSkip[0].nameMismatch).toBe(false);
+  });
+
+  it("normalizeGuestNames: false skips the universal normalize pass even when candidates are supplied", () => {
+    const row = normalizeCandidate({ guestFirstName: "NiÑA", guestLastName: "Maranan" });
+    const result = plan([], { normalizeGuestNames: false, nameNormalizeCandidates: [row] });
+    expect(result.nameNormalize).toHaveLength(0);
+  });
+
+  it("the universal normalize pass runs over nameNormalizeCandidates and is bound into planHash", () => {
+    const row = normalizeCandidate({ guestFirstName: "NiÑA", guestLastName: "Maranan" });
+    const withNormalize = plan([], { nameNormalizeCandidates: [row] });
+    const without = plan([], { nameNormalizeCandidates: [] });
+    expect(withNormalize.nameNormalize).toHaveLength(1);
+    expect(withNormalize.planHash).not.toBe(without.planHash);
+  });
+});
+
+function normalizeCandidate(overrides: Partial<NameNormalizeCandidateRow> = {}): NameNormalizeCandidateRow {
+  return {
+    id: 1,
+    guestFirstName: null,
+    guestLastName: null,
+    sourceChannel: "airbnb",
+    externalReservationCode: null,
+    bookingId: null,
+    reservationStatus: "confirmed",
+    ...overrides,
+  };
+}
+
+describe("planGuestNameNormalization (DEC-052)", () => {
+  it("plans an update when the normalized name differs from what's stored", () => {
+    const row = normalizeCandidate({ id: 5, guestFirstName: "NiÑA", guestLastName: "Maranan", externalReservationCode: "HM00000002" });
+    const items = planGuestNameNormalization([row], new Date("2027-01-01T00:00:00Z"));
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      guestStayId: 5,
+      confirmationCode: "HM00000002",
+      channel: "airbnb",
+      status: "confirmed",
+      before: { guestFirstName: "NiÑA", guestLastName: "Maranan" },
+      after: { guestFirstName: "Niña", guestLastName: "Maranan" },
+    });
+    expect(items[0].data).toEqual({ guestFirstName: "Niña", guestLastName: "Maranan", lastSyncedFromSourceAt: new Date("2027-01-01T00:00:00Z") });
+  });
+
+  it("plans nothing for a row with no name at all", () => {
+    expect(planGuestNameNormalization([normalizeCandidate({ guestFirstName: null, guestLastName: null })])).toHaveLength(0);
+  });
+
+  it("plans nothing for a row whose name is already normalized (idempotent)", () => {
+    const row = normalizeCandidate({ guestFirstName: "Niña", guestLastName: "Maranan" });
+    expect(planGuestNameNormalization([row])).toHaveLength(0);
+  });
+
+  it("covers every channel, including a HIL row reported with its Booking # confirmation code", () => {
+    const row = normalizeCandidate({ id: 9, sourceChannel: "hil", bookingId: 900, guestFirstName: "JANE", guestLastName: "DOE" });
+    const items = planGuestNameNormalization([row]);
+    expect(items[0]).toMatchObject({ confirmationCode: "Booking #900", channel: "hil", after: { guestFirstName: "Jane", guestLastName: "Doe" } });
+  });
+
+  it("normalizes a cancelled/needs_review row too — status is reported, not a reason to skip", () => {
+    const row = normalizeCandidate({ id: 11, guestFirstName: "JERWIN", guestLastName: "JACOBA", reservationStatus: "cancelled" });
+    const items = planGuestNameNormalization([row]);
+    expect(items[0]).toMatchObject({ status: "cancelled", after: { guestFirstName: "Jerwin", guestLastName: "Jacoba" } });
   });
 });
 
