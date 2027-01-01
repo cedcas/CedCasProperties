@@ -800,6 +800,24 @@ malformed `fieldProvenance` JSON no longer crashes a run; alteration-applied ema
 their listing via a body-line scan when the usual anchor is absent; and the cron's 500 path no
 longer echoes `err.message` (which could carry host/credential text).
 
+**Real-body parser bug found and fixed (Admin Reports — Payroll follow-up, DEC-051, Jan
+2027).** Running the shipped parser against real Nov/Dec 2026 Airbnb confirmation emails
+(while investigating missing caretaker-payroll rows) found that `extractCheckInCheckOutDates`
+and `extractGuestCountFromBody` (`src/lib/airbnb-email.ts`) read the value line at a fixed
+offset (`lines[idx + 1]`, immediately after the `Check-in Checkout`/`GUESTS` header) — but
+some real bodies carry a blank line between the header and its value, which made both
+extractors return null/null for every affected email. **Fixed**: both now scan forward past
+blank lines to the next non-blank line (`nextNonBlankLineIndex`); a header immediately
+followed by its value (no blank line) behaves exactly as before. A `new_reservation`/
+`reminder` classification with no existing match still **creates** a `confirmed` GuestStay
+row even when dates come back null — it is never skipped or flagged — so a parser miss like
+this silently produces a real registry row that payroll's `checkInDate`/`checkOutDate`-not-
+null eligibility check then excludes from every run, with no error anywhere. DEC-051 also
+added a `__payroll` provenance sidecar (booked-on date, listing title) consumed only by the
+Payroll report — see `docs/claude/HIL_FEAT_Admin_Payroll_Report.md` §2/§9/§10 — using the
+same "unknown sidecar key survives a provenance re-serialize" mechanism as `__airbnbEmail`
+above; this registry's own sync/admin/email-match logic does not read it.
+
 ---
 
 ## 9. Security and privacy requirements

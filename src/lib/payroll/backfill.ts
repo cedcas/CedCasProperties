@@ -1,0 +1,797 @@
+/**
+ * Admin Reports — Payroll (DEC-050 follow-up), Jan 2027. Pure planning logic for the
+ * admin-only payroll backfill route: reconciles the Owner's caretaker-sheet rows against the
+ * `GuestStay` registry (missing Airbnb stays, missing HIL direct Booking projections) without
+ * writing anything. No Prisma, no I/O — the DB orchestration (loading candidates, running
+ * this module, writing the result) lives in
+ * src/app/api/admin/reports/payroll/backfill/route.ts, mirroring row-builder.ts/
+ * payroll-admin.ts's split.
+ *
+ * Same dry-run/apply/planHash safety pattern as the now-removed TEMPORARY December 2026
+ * GuestStay backfill (DEC-048, `src/lib/dec-2026-guest-stay-backfill.ts`, recovered from git
+ * history for this reuse) — generalized: no date-window restriction, richer per-item
+ * reporting (existing status always reported, a `needs_review` match can be resolved to
+ * `confirmed` under stated conditions, a `cancelled` match is reported but never written),
+ * and enrichment additionally fills the booked-on date and listing title sidecar (DEC-050
+ * follow-up — see src/lib/guest-stay.ts's `__payroll` provenance sidecar).
+ *
+ * Only `GuestStay` is ever planned to be written here. `Booking`, `AvailabilityBlock`, and
+ * `ExternalCalendarEvent` are never written by this module or its caller.
+ */
+
+import { createHash } from "node:crypto";
+import { toUtcMidnight } from "@/lib/dates";
+import { mapListingTitleToPropertySlug } from "@/lib/airbnb-email";
+import {
+  computeDataCompleteness,
+  parseFieldProvenance,
+  planGuestStayFromBooking,
+  readPayrollProvenanceMeta,
+  serializeFieldProvenance,
+  splitGuestName,
+  type BookingForGuestStay,
+  type DataCompleteness,
+  type FieldProvenanceMap,
+  type GuestStayWritePayload,
+  type PayrollProvenanceMeta,
+} from "@/lib/guest-stay";
+
+export const PAYROLL_BACKFILL_CONFIRM = "APPLY-PAYROLL-BACKFILL";
+const MAX_STAYS = 100;
+const MAX_TEXT_LENGTH = 191;
+const AIRBNB_CODE_RE = /^HM[A-Za-z0-9]+$/;
+const DIRECT_BOOKING_CODE_RE = /^Booking #(\d+)$/;
+const DATE_SHAPE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PLAN_HASH_RE = /^[0-9a-f]{64}$/;
+
+export class PayrollBackfillValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PayrollBackfillValidationError";
+  }
+}
+
+// ── Request validation (pure — property/booking existence is looked up by the caller) ──────
+
+const ALLOWED_TOP_KEYS = new Set([
+  "stays",
+  "includeMissingDirectBookings",
+  "directBookingFrom",
+  "directBookingTo",
+  "confirm",
+  "planHash",
+]);
+const ALLOWED_STAY_KEYS = new Set([
+  "confirmationCode",
+  "bookingDate",
+  "startDate",
+  "endDate",
+  "guestName",
+  "listing",
+  "propertySlug",
+  "guestCount",
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isValidCalendarDate(s: string): boolean {
+  if (!DATE_SHAPE_RE.test(s)) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+export interface ValidatedAirbnbStay {
+  kind: "airbnb";
+  stayIndex: number;
+  confirmationCode: string; // trimmed, original case preserved for storage
+  bookingDate: string | null; // YYYY-MM-DD
+  startDate: Date; // UTC midnight
+  endDate: Date; // UTC midnight, exclusive
+  guestFirstName: string | null;
+  guestLastName: string | null;
+  guestCount: number | null;
+  listing: string | null;
+  propertyId: number;
+  propertySlug: string;
+}
+
+export interface ValidatedDirectStay {
+  kind: "direct";
+  stayIndex: number;
+  bookingId: number;
+}
+
+export type ValidatedPayrollStay = ValidatedAirbnbStay | ValidatedDirectStay;
+
+export interface ValidatedPayrollBackfillRequest {
+  stays: ValidatedPayrollStay[];
+  includeMissingDirectBookings: boolean;
+  directBookingFrom: Date | null;
+  directBookingTo: Date | null;
+  confirm: string | null;
+  planHash: string | null;
+}
+
+/**
+ * Validates and normalizes the POST body. `propertyIdBySlug` must be loaded by the caller (a
+ * DB read) — this function never does I/O. Throws `PayrollBackfillValidationError` on the
+ * first violation found; the route maps that to a 400.
+ */
+export function validatePayrollBackfillRequest(
+  raw: unknown,
+  propertyIdBySlug: ReadonlyMap<string, number>
+): ValidatedPayrollBackfillRequest {
+  if (!isPlainObject(raw)) throw new PayrollBackfillValidationError("Request body must be a JSON object.");
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_TOP_KEYS.has(key)) throw new PayrollBackfillValidationError(`Unknown field: "${key}".`);
+  }
+
+  const staysRaw = raw.stays;
+  if (staysRaw !== undefined && !Array.isArray(staysRaw)) {
+    throw new PayrollBackfillValidationError("stays must be an array.");
+  }
+  const staysArr = (staysRaw ?? []) as unknown[];
+  if (staysArr.length > MAX_STAYS) {
+    throw new PayrollBackfillValidationError(`stays may contain at most ${MAX_STAYS} items.`);
+  }
+
+  const includeRaw = raw.includeMissingDirectBookings;
+  if (includeRaw !== undefined && typeof includeRaw !== "boolean") {
+    throw new PayrollBackfillValidationError("includeMissingDirectBookings must be a boolean.");
+  }
+  const includeMissingDirectBookings = includeRaw === undefined ? true : includeRaw;
+
+  function parseOptionalDateField(key: "directBookingFrom" | "directBookingTo"): Date | null {
+    const v = (raw as Record<string, unknown>)[key];
+    if (v === undefined) return null;
+    if (typeof v !== "string" || !isValidCalendarDate(v)) {
+      throw new PayrollBackfillValidationError(`${key} must be a valid YYYY-MM-DD date.`);
+    }
+    return toUtcMidnight(v);
+  }
+  const directBookingFrom = parseOptionalDateField("directBookingFrom");
+  const directBookingTo = parseOptionalDateField("directBookingTo");
+  if (directBookingFrom && directBookingTo && directBookingTo.getTime() < directBookingFrom.getTime()) {
+    throw new PayrollBackfillValidationError("directBookingTo must not be before directBookingFrom.");
+  }
+
+  if (raw.confirm !== undefined && typeof raw.confirm !== "string") {
+    throw new PayrollBackfillValidationError("confirm must be a string.");
+  }
+  if (raw.planHash !== undefined && (typeof raw.planHash !== "string" || !PLAN_HASH_RE.test(raw.planHash))) {
+    throw new PayrollBackfillValidationError("planHash must be a 64-character lowercase hex string.");
+  }
+
+  const seenCodes = new Set<string>();
+  const stays: ValidatedPayrollStay[] = staysArr.map((item, stayIndex) => {
+    if (!isPlainObject(item)) throw new PayrollBackfillValidationError(`stays[${stayIndex}] must be an object.`);
+    for (const key of Object.keys(item)) {
+      if (!ALLOWED_STAY_KEYS.has(key)) throw new PayrollBackfillValidationError(`stays[${stayIndex}]: unknown field "${key}".`);
+    }
+
+    const codeRaw = item.confirmationCode;
+    if (typeof codeRaw !== "string" || !codeRaw.trim()) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: confirmationCode is required.`);
+    }
+    const confirmationCode = codeRaw.trim();
+    const codeKey = confirmationCode.toLowerCase();
+    if (seenCodes.has(codeKey)) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: duplicate confirmationCode within the request.`);
+    }
+    seenCodes.add(codeKey);
+
+    const bookingDateRaw = item.bookingDate;
+    let bookingDate: string | null = null;
+    if (bookingDateRaw !== undefined) {
+      if (typeof bookingDateRaw !== "string" || !isValidCalendarDate(bookingDateRaw)) {
+        throw new PayrollBackfillValidationError(`stays[${stayIndex}]: bookingDate must be a valid YYYY-MM-DD date.`);
+      }
+      bookingDate = bookingDateRaw;
+    }
+
+    const startDateRaw = item.startDate;
+    const endDateRaw = item.endDate;
+    if (typeof startDateRaw !== "string" || !isValidCalendarDate(startDateRaw)) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: startDate must be a valid YYYY-MM-DD date.`);
+    }
+    if (typeof endDateRaw !== "string" || !isValidCalendarDate(endDateRaw)) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: endDate must be a valid YYYY-MM-DD date.`);
+    }
+    if (endDateRaw <= startDateRaw) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: endDate must be after startDate.`);
+    }
+
+    const guestNameRaw = item.guestName;
+    if (typeof guestNameRaw !== "string" || !guestNameRaw.trim() || guestNameRaw.length > MAX_TEXT_LENGTH) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: guestName is required (max ${MAX_TEXT_LENGTH} chars).`);
+    }
+
+    const listingRaw = item.listing;
+    if (listingRaw !== undefined && (typeof listingRaw !== "string" || listingRaw.length > MAX_TEXT_LENGTH)) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: listing must be a string (max ${MAX_TEXT_LENGTH} chars).`);
+    }
+    const listing = typeof listingRaw === "string" ? listingRaw.trim() || null : null;
+
+    const guestCountRaw = item.guestCount;
+    if (
+      guestCountRaw !== undefined &&
+      (typeof guestCountRaw !== "number" || !Number.isInteger(guestCountRaw) || guestCountRaw < 1 || guestCountRaw > 50)
+    ) {
+      throw new PayrollBackfillValidationError(`stays[${stayIndex}]: guestCount must be a whole number between 1 and 50.`);
+    }
+    const guestCount = typeof guestCountRaw === "number" ? guestCountRaw : null;
+
+    const directMatch = DIRECT_BOOKING_CODE_RE.exec(confirmationCode);
+    if (directMatch) {
+      return { kind: "direct", stayIndex, bookingId: Number(directMatch[1]) };
+    }
+
+    if (!AIRBNB_CODE_RE.test(confirmationCode)) {
+      throw new PayrollBackfillValidationError(
+        `stays[${stayIndex}]: confirmationCode must be an Airbnb code ("HM...") or a direct booking ("Booking #<n>").`
+      );
+    }
+
+    const propertySlugRaw = item.propertySlug;
+    let propertySlug: string | null = null;
+    if (propertySlugRaw !== undefined) {
+      if (typeof propertySlugRaw !== "string" || !propertyIdBySlug.has(propertySlugRaw)) {
+        throw new PayrollBackfillValidationError(`stays[${stayIndex}]: unknown propertySlug.`);
+      }
+      propertySlug = propertySlugRaw;
+    }
+    if (!propertySlug && listing) {
+      propertySlug = mapListingTitleToPropertySlug(listing);
+    }
+    if (!propertySlug) {
+      throw new PayrollBackfillValidationError(
+        `stays[${stayIndex}]: could not determine a property — pass propertySlug, or a listing title that maps to exactly one known listing.`
+      );
+    }
+
+    const { first, last } = splitGuestName(guestNameRaw);
+
+    return {
+      kind: "airbnb",
+      stayIndex,
+      confirmationCode,
+      bookingDate,
+      startDate: toUtcMidnight(startDateRaw),
+      endDate: toUtcMidnight(endDateRaw),
+      guestFirstName: first,
+      guestLastName: last,
+      guestCount,
+      listing,
+      propertyId: propertyIdBySlug.get(propertySlug)!,
+      propertySlug,
+    };
+  });
+
+  return {
+    stays,
+    includeMissingDirectBookings,
+    directBookingFrom,
+    directBookingTo,
+    confirm: typeof raw.confirm === "string" ? raw.confirm : null,
+    planHash: typeof raw.planHash === "string" ? raw.planHash : null,
+  };
+}
+
+// ── Reconciliation against existing Airbnb GuestStay rows (pure) ───────────────────────────
+
+export interface PayrollBackfillAirbnbCandidateRow {
+  id: number;
+  propertyId: number;
+  checkInDate: Date | null;
+  checkOutDate: Date | null;
+  externalReservationCode: string | null;
+  guestFirstName: string | null;
+  guestLastName: string | null;
+  guestPhone: string | null;
+  guestEmail: string | null;
+  guestCount: number | null;
+  reservationStatus: string;
+  fieldProvenance: string | null;
+}
+
+export interface PayrollAirbnbCreateData {
+  sourceChannel: "airbnb";
+  externalCalendarEventId: null;
+  bookingId: null;
+  propertyId: number;
+  guestFirstName: string | null;
+  guestLastName: string | null;
+  guestCount: number | null;
+  checkInDate: Date;
+  checkOutDate: Date;
+  externalReservationCode: string;
+  reservationStatus: "confirmed";
+  needsReviewReason: null;
+  dataCompletenessStatus: DataCompleteness;
+  fieldProvenance: string;
+  lastSyncedFromSourceAt: Date;
+}
+
+export interface AirbnbCreateItem {
+  type: "create";
+  stayIndex: number;
+  confirmationCode: string;
+  data: PayrollAirbnbCreateData;
+}
+
+export interface AirbnbEnrichItem {
+  type: "enrich";
+  stayIndex: number;
+  existingId: number;
+  existingStatus: string;
+  dateMismatch: boolean;
+  statusFixed: boolean;
+  data: Record<string, unknown>;
+}
+
+export interface AirbnbSkipItem {
+  type: "skip";
+  stayIndex: number;
+  existingId: number;
+  existingStatus: string;
+  cancelledExisting: boolean;
+}
+
+export interface AirbnbConflictItem {
+  type: "conflict";
+  stayIndex: number;
+  reason: string;
+  candidateIds: number[];
+}
+
+export interface DirectBookingCreateItem {
+  bookingId: number;
+  data: GuestStayWritePayload;
+}
+
+export interface DirectBookingSkipItem {
+  bookingId: number;
+}
+
+export interface DirectBookingInvalidItem {
+  stayIndex: number | null;
+  bookingId: number | null;
+  reason: string;
+}
+
+export interface PayrollBackfillPlan {
+  airbnbCreate: AirbnbCreateItem[];
+  airbnbEnrich: AirbnbEnrichItem[];
+  airbnbSkip: AirbnbSkipItem[];
+  airbnbConflict: AirbnbConflictItem[];
+  directBookingCreate: DirectBookingCreateItem[];
+  directBookingSkip: DirectBookingSkipItem[];
+  directBookingInvalid: DirectBookingInvalidItem[];
+  planHash: string;
+}
+
+/** Booking row shape needed to plan an explicit `Booking #<n>` stay item. */
+export interface PayrollBackfillBookingRow extends BookingForGuestStay {
+  hasGuestStay: boolean;
+}
+
+export interface PayrollBackfillPlanInput {
+  stays: ValidatedPayrollStay[];
+  /** Non-merged `sourceChannel: "airbnb"` GuestStay rows — the full candidate pool. */
+  airbnbCandidates: PayrollBackfillAirbnbCandidateRow[];
+  /** Keyed by `Booking.id`, loaded by the caller for exactly the `Booking #<n>` ids referenced
+   *  by `stays` — absent means "not found." */
+  bookingLookup: ReadonlyMap<number, PayrollBackfillBookingRow>;
+  /** Pending/confirmed Bookings with no GuestStay in the requested date window — already
+   *  filtered by the caller; empty when `includeMissingDirectBookings` is false (the caller
+   *  skips the query entirely in that case). */
+  missingDirectBookingCandidates: { bookingId: number; booking: BookingForGuestStay }[];
+  includeMissingDirectBookings: boolean;
+  actorId: number;
+  now?: Date;
+}
+
+type MatchResult =
+  | { kind: "none" }
+  | { kind: "match"; candidate: PayrollBackfillAirbnbCandidateRow }
+  | { kind: "conflict"; reason: string; candidateIds: number[] };
+
+function isBlankCode(code: string | null): boolean {
+  return code === null || code.trim() === "";
+}
+
+function codeEqualsNorm(code: string | null, codeNorm: string): boolean {
+  return !isBlankCode(code) && code!.trim().toLowerCase() === codeNorm;
+}
+
+/**
+ * A date match may only be used to enrich a row that doesn't already carry someone else's
+ * reservation code — same DEC-048 safety rule, preventing one reservation's facts landing on
+ * a different reservation that happens to share the same property and exact dates.
+ */
+function isEligibleDateMatch(c: PayrollBackfillAirbnbCandidateRow, codeNorm: string): boolean {
+  return isBlankCode(c.externalReservationCode) || codeEqualsNorm(c.externalReservationCode, codeNorm);
+}
+
+/** Code match first (exact, trimmed, case-insensitive), then (property, exact dates) among codeless rows. */
+function findAirbnbMatch(stay: ValidatedAirbnbStay, candidates: PayrollBackfillAirbnbCandidateRow[]): MatchResult {
+  const codeNorm = stay.confirmationCode.toLowerCase();
+  const codeMatches = candidates.filter((c) => (c.externalReservationCode ?? "").trim().toLowerCase() === codeNorm);
+  if (codeMatches.length > 1) {
+    return {
+      kind: "conflict",
+      reason: "Multiple existing Airbnb stays share this reservation code.",
+      candidateIds: codeMatches.map((c) => c.id),
+    };
+  }
+  if (codeMatches.length === 1) {
+    const match = codeMatches[0];
+    if (match.propertyId !== stay.propertyId) {
+      return { kind: "conflict", reason: "This reservation code is linked to a different property.", candidateIds: [match.id] };
+    }
+    return { kind: "match", candidate: match };
+  }
+
+  const dateMatches = candidates.filter(
+    (c) =>
+      c.propertyId === stay.propertyId &&
+      c.checkInDate !== null &&
+      c.checkOutDate !== null &&
+      c.checkInDate.getTime() === stay.startDate.getTime() &&
+      c.checkOutDate.getTime() === stay.endDate.getTime()
+  );
+  if (dateMatches.length === 0) return { kind: "none" };
+
+  if (dateMatches.length === 1) {
+    const match = dateMatches[0];
+    if (!isEligibleDateMatch(match, codeNorm)) {
+      return { kind: "conflict", reason: "This date match already stores a different reservation code.", candidateIds: [match.id] };
+    }
+    return { kind: "match", candidate: match };
+  }
+
+  const eligible = dateMatches.filter((c) => isEligibleDateMatch(c, codeNorm));
+  if (eligible.length === 1) return { kind: "match", candidate: eligible[0] };
+  if (eligible.length === 0) {
+    return {
+      kind: "conflict",
+      reason: "Multiple existing Airbnb stays match these dates on this property, each with a different reservation code.",
+      candidateIds: dateMatches.map((c) => c.id),
+    };
+  }
+  return {
+    kind: "conflict",
+    reason: "Multiple existing Airbnb stays match these dates on this property.",
+    candidateIds: eligible.map((c) => c.id),
+  };
+}
+
+function buildAirbnbCreateItem(stay: ValidatedAirbnbStay, actorId: number, now: Date): AirbnbCreateItem {
+  const nowIso = now.toISOString();
+  const verifiedEntry = { source: "payroll_backfill" as const, verified: true, verifiedAt: nowIso, verifiedBy: actorId };
+  const provenance: FieldProvenanceMap = { externalReservationCode: verifiedEntry };
+  if (stay.guestFirstName !== null) provenance.guestFirstName = verifiedEntry;
+  if (stay.guestLastName !== null) provenance.guestLastName = verifiedEntry;
+  if (stay.guestCount !== null) provenance.guestCount = verifiedEntry;
+
+  const payrollMeta: PayrollProvenanceMeta = {};
+  if (stay.bookingDate) payrollMeta.bookedOn = stay.bookingDate;
+  if (stay.listing) payrollMeta.listingTitle = stay.listing;
+
+  const dataCompletenessStatus = computeDataCompleteness({
+    guestFirstName: stay.guestFirstName,
+    guestLastName: stay.guestLastName,
+    guestPhone: null,
+    guestEmail: null,
+    guestCount: stay.guestCount,
+    hasReservationCode: true,
+  });
+
+  return {
+    type: "create",
+    stayIndex: stay.stayIndex,
+    confirmationCode: stay.confirmationCode,
+    data: {
+      sourceChannel: "airbnb",
+      externalCalendarEventId: null,
+      bookingId: null,
+      propertyId: stay.propertyId,
+      guestFirstName: stay.guestFirstName,
+      guestLastName: stay.guestLastName,
+      guestCount: stay.guestCount,
+      checkInDate: stay.startDate,
+      checkOutDate: stay.endDate,
+      externalReservationCode: stay.confirmationCode,
+      reservationStatus: "confirmed",
+      needsReviewReason: null,
+      dataCompletenessStatus,
+      fieldProvenance: JSON.stringify({
+        ...provenance,
+        ...(Object.keys(payrollMeta).length > 0 ? { __payroll: payrollMeta } : {}),
+      }),
+      lastSyncedFromSourceAt: now,
+    },
+  };
+}
+
+/**
+ * Builds the enrich (or skip/report) item for a matched existing row — see this module's
+ * header comment for the exact rules. Never changes `reservationStatus` except the one
+ * `needs_review` → `confirmed` fix path; never touches a `cancelled` row at all.
+ */
+function buildAirbnbMatchItem(
+  stay: ValidatedAirbnbStay,
+  existing: PayrollBackfillAirbnbCandidateRow,
+  actorId: number,
+  now: Date
+): AirbnbEnrichItem | AirbnbSkipItem {
+  if (existing.reservationStatus === "cancelled") {
+    return { type: "skip", stayIndex: stay.stayIndex, existingId: existing.id, existingStatus: "cancelled", cancelledExisting: true };
+  }
+
+  const nowIso = now.toISOString();
+  const verifiedEntry = { source: "payroll_backfill" as const, verified: true, verifiedAt: nowIso, verifiedBy: actorId };
+  const existingProvenance = parseFieldProvenance(existing.fieldProvenance);
+  const nextProvenance: FieldProvenanceMap = { ...existingProvenance };
+  const existingPayrollMeta = readPayrollProvenanceMeta(existingProvenance);
+  const nextPayrollMeta: PayrollProvenanceMeta = { ...existingPayrollMeta };
+
+  const data: Record<string, unknown> = {};
+  let needsWrite = false;
+
+  if (isBlankCode(existing.externalReservationCode)) {
+    data.externalReservationCode = stay.confirmationCode;
+    nextProvenance.externalReservationCode = verifiedEntry;
+    needsWrite = true;
+  }
+
+  // Dates: fill only when null; never change a non-null date. A non-null/non-null pair that
+  // disagrees is reported as `dateMismatch`, never written.
+  let dateMismatch = false;
+  if (existing.checkInDate === null && existing.checkOutDate === null) {
+    data.checkInDate = stay.startDate;
+    data.checkOutDate = stay.endDate;
+    nextProvenance.checkInDate = verifiedEntry;
+    nextProvenance.checkOutDate = verifiedEntry;
+    needsWrite = true;
+  } else if (existing.checkInDate !== null && existing.checkOutDate !== null) {
+    dateMismatch =
+      existing.checkInDate.getTime() !== stay.startDate.getTime() || existing.checkOutDate.getTime() !== stay.endDate.getTime();
+  } else {
+    // One of the two is null and the other isn't — GuestStay never actually writes dates this
+    // way, but treat it conservatively as a mismatch rather than guessing a partial fill.
+    dateMismatch = true;
+  }
+
+  // Booked-on: only stored the first time (never overwrites an existing fact).
+  if (stay.bookingDate && existingPayrollMeta.bookedOn === undefined) {
+    nextPayrollMeta.bookedOn = stay.bookingDate;
+    needsWrite = true;
+  }
+
+  // Listing title: refreshed unconditionally whenever the request supplies one.
+  if (stay.listing && existingPayrollMeta.listingTitle !== stay.listing) {
+    nextPayrollMeta.listingTitle = stay.listing;
+    needsWrite = true;
+  }
+
+  // needs_review -> confirmed, only when the dates are null or agree (never on a mismatch).
+  let statusFixed = false;
+  if (existing.reservationStatus === "needs_review" && !dateMismatch) {
+    data.reservationStatus = "confirmed";
+    statusFixed = true;
+    needsWrite = true;
+  }
+
+  if (!needsWrite) {
+    return {
+      type: "skip",
+      stayIndex: stay.stayIndex,
+      existingId: existing.id,
+      existingStatus: existing.reservationStatus,
+      cancelledExisting: false,
+    };
+  }
+
+  const hasReservationCode = !isBlankCode(existing.externalReservationCode) || "externalReservationCode" in data;
+  data.dataCompletenessStatus = computeDataCompleteness({
+    guestFirstName: existing.guestFirstName,
+    guestLastName: existing.guestLastName,
+    guestPhone: existing.guestPhone,
+    guestEmail: existing.guestEmail,
+    guestCount: existing.guestCount,
+    hasReservationCode,
+  });
+  const mergedProvenance = {
+    ...nextProvenance,
+    ...(Object.keys(nextPayrollMeta).length > 0 ? { __payroll: nextPayrollMeta } : {}),
+  };
+  data.fieldProvenance = serializeFieldProvenance(mergedProvenance as FieldProvenanceMap);
+  data.lastSyncedFromSourceAt = now;
+
+  return {
+    type: "enrich",
+    stayIndex: stay.stayIndex,
+    existingId: existing.id,
+    existingStatus: existing.reservationStatus,
+    dateMismatch,
+    statusFixed,
+    data,
+  };
+}
+
+function canonicalize(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = canonicalize((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Strips `lastSyncedFromSourceAt` and every provenance entry's `verifiedAt` so the same
+ *  planned data yields the same hash regardless of exactly when dry-run vs apply ran. */
+function stripTimestamps(data: Record<string, unknown>): Record<string, unknown> {
+  const { lastSyncedFromSourceAt: _omit, ...rest } = data;
+  void _omit;
+  if (typeof rest.fieldProvenance === "string") {
+    try {
+      const parsed = JSON.parse(rest.fieldProvenance) as Record<string, unknown>;
+      const stripped: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(parsed)) {
+        if (entry && typeof entry === "object" && "verifiedAt" in (entry as Record<string, unknown>)) {
+          const { verifiedAt: _va, ...entryRest } = entry as Record<string, unknown>;
+          void _va;
+          stripped[key] = entryRest;
+        } else {
+          stripped[key] = entry;
+        }
+      }
+      rest.fieldProvenance = JSON.stringify(stripped);
+    } catch {
+      // Malformed provenance never happens for plan-generated data; leave as-is defensively.
+    }
+  }
+  return rest;
+}
+
+function computeBackfillPlanHash(plan: {
+  airbnbCreate: AirbnbCreateItem[];
+  airbnbEnrich: AirbnbEnrichItem[];
+  directBookingCreate: DirectBookingCreateItem[];
+}): string {
+  const entries = [
+    ...plan.airbnbCreate.map((i) => ({
+      action: "airbnbCreate",
+      key: `stay:${i.stayIndex}`,
+      data: stripTimestamps(i.data as unknown as Record<string, unknown>),
+    })),
+    ...plan.airbnbEnrich.map((i) => ({
+      action: "airbnbEnrich",
+      key: `existing:${i.existingId}`,
+      data: stripTimestamps(i.data),
+    })),
+    ...plan.directBookingCreate.map((i) => ({
+      action: "directBookingCreate",
+      key: `booking:${i.bookingId}`,
+      data: stripTimestamps(i.data as unknown as Record<string, unknown>),
+    })),
+  ].sort((a, b) => (a.action === b.action ? a.key.localeCompare(b.key) : a.action.localeCompare(b.action)));
+
+  return createHash("sha256").update(JSON.stringify(canonicalize(entries))).digest("hex");
+}
+
+/**
+ * Computes the full plan: for each input stay, match/enrich/create against the loaded Airbnb
+ * candidates or the looked-up Booking, plus the missing-direct-booking sweep when requested.
+ * Two input stays that would both land on the same existing Airbnb row are both flagged
+ * `conflict` instead of either one silently winning (same DEC-048 safety net).
+ */
+export function planPayrollBackfill(input: PayrollBackfillPlanInput): PayrollBackfillPlan {
+  const now = input.now ?? new Date();
+
+  type Resolved =
+    | { stayIndex: number; kind: "create" }
+    | { stayIndex: number; kind: "match"; candidate: PayrollBackfillAirbnbCandidateRow }
+    | { stayIndex: number; kind: "conflict"; reason: string; candidateIds: number[] };
+
+  const airbnbStays = input.stays.filter((s): s is ValidatedAirbnbStay => s.kind === "airbnb");
+  const directStays = input.stays.filter((s): s is ValidatedDirectStay => s.kind === "direct");
+
+  const resolved: Resolved[] = airbnbStays.map((stay) => {
+    const m = findAirbnbMatch(stay, input.airbnbCandidates);
+    if (m.kind === "none") return { stayIndex: stay.stayIndex, kind: "create" };
+    if (m.kind === "match") return { stayIndex: stay.stayIndex, kind: "match", candidate: m.candidate };
+    return { stayIndex: stay.stayIndex, kind: "conflict", reason: m.reason, candidateIds: m.candidateIds };
+  });
+
+  const claimants = new Map<number, number[]>();
+  for (const r of resolved) {
+    if (r.kind === "match") claimants.set(r.candidate.id, [...(claimants.get(r.candidate.id) ?? []), r.stayIndex]);
+  }
+  const collidedCandidateIds = new Set([...claimants.entries()].filter(([, idxs]) => idxs.length > 1).map(([id]) => id));
+
+  const airbnbCreate: AirbnbCreateItem[] = [];
+  const airbnbEnrich: AirbnbEnrichItem[] = [];
+  const airbnbSkip: AirbnbSkipItem[] = [];
+  const airbnbConflict: AirbnbConflictItem[] = [];
+
+  const byIndex = new Map(airbnbStays.map((s) => [s.stayIndex, s]));
+  for (const r of resolved) {
+    const stay = byIndex.get(r.stayIndex)!;
+    if (r.kind === "conflict") {
+      airbnbConflict.push({ type: "conflict", stayIndex: r.stayIndex, reason: r.reason, candidateIds: r.candidateIds });
+      continue;
+    }
+    if (r.kind === "match" && collidedCandidateIds.has(r.candidate.id)) {
+      airbnbConflict.push({
+        type: "conflict",
+        stayIndex: r.stayIndex,
+        reason: "Another stay in this request matches the same existing Airbnb record.",
+        candidateIds: [r.candidate.id],
+      });
+      continue;
+    }
+    if (r.kind === "create") {
+      airbnbCreate.push(buildAirbnbCreateItem(stay, input.actorId, now));
+      continue;
+    }
+    const item = buildAirbnbMatchItem(stay, r.candidate, input.actorId, now);
+    if (item.type === "skip") airbnbSkip.push(item);
+    else airbnbEnrich.push(item);
+  }
+
+  // ── Direct HIL bookings ────────────────────────────────────────────────────
+  const directBookingCreate: DirectBookingCreateItem[] = [];
+  const directBookingSkip: DirectBookingSkipItem[] = [];
+  const directBookingInvalid: DirectBookingInvalidItem[] = [];
+  const handledBookingIds = new Set<number>();
+
+  for (const stay of directStays) {
+    const row = input.bookingLookup.get(stay.bookingId);
+    if (!row) {
+      directBookingInvalid.push({ stayIndex: stay.stayIndex, bookingId: stay.bookingId, reason: "Booking not found." });
+      continue;
+    }
+    if (row.status !== "pending" && row.status !== "confirmed") {
+      directBookingInvalid.push({
+        stayIndex: stay.stayIndex,
+        bookingId: stay.bookingId,
+        reason: `Booking status is "${row.status}", not pending or confirmed.`,
+      });
+      continue;
+    }
+    handledBookingIds.add(stay.bookingId);
+    if (row.hasGuestStay) {
+      directBookingSkip.push({ bookingId: stay.bookingId });
+      continue;
+    }
+    directBookingCreate.push({ bookingId: stay.bookingId, data: planGuestStayFromBooking(row, null, now) });
+  }
+
+  if (input.includeMissingDirectBookings) {
+    for (const { bookingId, booking } of input.missingDirectBookingCandidates) {
+      if (handledBookingIds.has(bookingId)) continue; // avoid double counting vs. an explicit "Booking #n" item
+      handledBookingIds.add(bookingId);
+      directBookingCreate.push({ bookingId, data: planGuestStayFromBooking(booking, null, now) });
+    }
+  }
+
+  return {
+    airbnbCreate,
+    airbnbEnrich,
+    airbnbSkip,
+    airbnbConflict,
+    directBookingCreate,
+    directBookingSkip,
+    directBookingInvalid,
+    planHash: computeBackfillPlanHash({ airbnbCreate, airbnbEnrich, directBookingCreate }),
+  };
+}

@@ -2,6 +2,11 @@
 
 > **Last updated:** 2027-01-01. Status: Phase 1 implemented, **not yet applied to any
 > database**, **not merged, no PR**. Decision record: [DEC-050](../HIL_DECISIONS.md).
+> **DEC-050 follow-up (same date):** three live-draft gaps the Owner found (missing
+> stays, wrong Booking date, wrong Listing) were fixed — an email-parser blank-line bug, a
+> `__payroll` provenance sidecar for the real booked-on date and listing title, a new
+> admin-only payroll backfill route, and including a direct Booking with no GuestStay
+> projection. See [DEC-051](../HIL_DECISIONS.md) and §2/§9/§10 below.
 
 ## 1. What this delivers
 
@@ -22,32 +27,42 @@ by `GuestStay`, availability, or booking logic.
 | Column | HIL direct stay | Airbnb stay |
 |---|---|---|
 | Confirmation code | `Booking #<Booking.id>` | `GuestStay.externalReservationCode` verbatim, or `""` if never captured |
-| Booking date | `Booking.createdAt` | `ExternalCalendarEvent.firstSeenAt` (see below) |
+| Booking date | `Booking.createdAt` | `__payroll.bookedOn` sidecar if present, else `ExternalCalendarEvent.firstSeenAt`, else `GuestStay.createdAt` (see below and DEC-051) |
 | Start date | `GuestStay.checkInDate` | same |
 | End date | `GuestStay.checkOutDate` (exclusive) | same |
 | Nights | per-run allocation, see §3 | same |
 | Guest | `Booking.guestName` (the original unsplit string) | `[guestFirstName, guestLastName].join(" ")`, or `""` if unknown |
-| Listing | `Property.name` (raw, currently-stored value) | same |
+| Listing | `Property.name` (raw, currently-stored value) | `__payroll.listingTitle` sidecar if present, else a static per-slug Airbnb title map, else `Property.name` (see below and DEC-051) |
 
 **Assumptions, stated explicitly (the task asked for this):**
 
-- **Airbnb "booking date" is NOT the date the guest booked on Airbnb.** No field anywhere in
-  this registry stores that fact — iCal never carries it, and the optional Airbnb email
-  enrichment (UGSR Phase 5) only fires for stays that happen to generate a matched
-  confirmation email, which is not every Airbnb reservation. The closest fact actually on
-  file is `ExternalCalendarEvent.firstSeenAt` — the date HIL's own iCal sync first detected
-  the reservation. For a `manual` stay with neither a `Booking` nor an `ExternalCalendarEvent`
-  (an admin-entered walk-in or backfilled Airbnb record), `GuestStay.createdAt` is the only
-  fact available. This is a documented fallback, not a third-party "booked on" timestamp.
-- **"Listing" is `Property.name`, not a new field.** There is nowhere in this codebase that
-  an actual Airbnb listing title string is stored — `src/lib/airbnb-email.ts`'s
-  `mapListingTitleToPropertySlug()` only ever matches keyword *fragments* against a title to
-  derive a property slug; it discards the title text itself (consistent with never storing
-  raw email body content). `src/lib/property-display.ts`'s own header comment confirms
-  `Property.name` "still carries an Airbnb-style keyword suffix in production" (e.g.
-  `"Spacious 2BR Getaway | Netflix•Wi-Fi•9Pax•Parking"`) — exactly the shape of the Owner's
-  own examples for this column — and every other admin screen already shows this raw value
-  verbatim. Used for both channels; no new column needed.
+- **Airbnb "booking date" was originally NOT the date the guest booked on Airbnb — DEC-051
+  (Jan 2027) closed part of that gap.** No field anywhere in this registry stores the real
+  fact from iCal (it never carries it), but a real Airbnb confirmation email does carry its
+  own Date header — `src/lib/airbnb-email-match.ts`'s `planAirbnbEmailGuestStayAction` now
+  captures that date (as its Manila calendar date) into a `__payroll.bookedOn` sidecar inside
+  `GuestStay.fieldProvenance`'s JSON, but **only** from a `new_reservation` classification
+  (never a reminder/modification), and **only the first time** — it is never overwritten
+  once set. The payroll backfill route (§9/§10) can also set it directly from the Owner's
+  sheet. `buildBookingDate` (`src/lib/payroll/row-builder.ts`) prefers this sidecar; when
+  absent, the original fallback chain still applies: `ExternalCalendarEvent.firstSeenAt` (the
+  date HIL's own iCal sync first detected the reservation), else `GuestStay.createdAt` for a
+  `manual` stay with neither relation. These remaining fallbacks are still a documented
+  approximation, not a guaranteed third-party "booked on" timestamp — every Airbnb stay is
+  not guaranteed to have a matched confirmation email.
+- **"Listing" is no longer always `Property.name` — DEC-051 (Jan 2027) found the original
+  assumption wrong in production.** `Property.name` for at least the current two-unit slugs
+  now holds a short internal label (e.g. "Cozy 1BR Haven") rather than the Airbnb-style
+  title DEC-050 assumed was still stored everywhere. There is still nowhere in this codebase
+  that the real Airbnb listing title string is stored as a column —
+  `src/lib/airbnb-email.ts`'s `mapListingTitleToPropertySlug()` still only ever matches
+  keyword *fragments* to derive a property slug, discarding the title text itself — so
+  `buildListing` (`src/lib/payroll/row-builder.ts`) now checks, in order: (1) the
+  `__payroll.listingTitle` sidecar (set by email sync or the backfill route, §9/§10 — the
+  real title, captured once); (2) a static per-property-slug Airbnb title map hardcoded in
+  `row-builder.ts` (the same 5 titles used in the backfill route's validation — see DEC-051);
+  (3) `Property.name` as the final fallback, unchanged for a slug outside that map. A HIL
+  direct stay always keeps `Property.name` — untouched by any of this.
 - **Confirmation code for an un-enriched Airbnb stay is blank (`""`), never invented.**
 - **Statuses included:** `confirmed` and `completed`. `cancelled` and `needs_review` are
   always excluded, and a merged-away stay (`mergedIntoStayId` set) is excluded regardless of
@@ -69,7 +84,8 @@ by `GuestStay`, availability, or booking logic.
   explicit so a future third house is never silently swept into payroll.
 
 Pure field-sourcing lives in `src/lib/payroll/row-builder.ts` (`buildConfirmationCode`,
-`buildBookingDate`, `buildGuestName`, `isEligibleForPayroll`) — no Prisma, fully unit tested.
+`buildBookingDate`, `buildGuestName`, `buildListing`, `isEligibleForPayroll`) — no Prisma,
+fully unit tested.
 
 ## 3. Run assignment and the long-stay split (Owner's final rule, Jan 1, 2027)
 
@@ -173,3 +189,83 @@ production before any future release. See
   calculation — Phase 1 is the 7-column table only.
 - Any report under `/admin/reports` other than Payroll.
 - Editing a locked run's rows, or un-locking one.
+
+## 9. Missing direct Bookings are now included (DEC-051, Jan 2027)
+
+`fetchEligiblePayrollStays` (`src/lib/payroll-admin.ts`) also queries every pending/confirmed
+`Booking` with no `GuestStay` row at all (`guestStay: null`) and projects it in memory, field
+for field, exactly as `planGuestStayFromBooking` (`src/lib/guest-stay.ts`) would write it —
+`Booking` itself is never written. The projected row's `id` is `−Booking.id` (negative), so it
+is visibly distinct from a real `GuestStay.id` in the rendered output without colliding with
+one. A `Booking` that already has a real `GuestStay` is excluded from the projection query by
+construction, so nothing is ever double-counted between the two sources.
+
+## 10. Payroll backfill route (DEC-051, Jan 2027)
+
+`POST /api/admin/reports/payroll/backfill` (pure planning in `src/lib/payroll/backfill.ts`,
+route I/O in `src/app/api/admin/reports/payroll/backfill/route.ts`) — an admin-only,
+dry-run-first, idempotent tool for the Owner to paste in caretaker-sheet rows the live drafts
+are missing (after the email-parser fix in §2, new gaps of this shape should be rare, but
+existing null-dates/pre-registry rows still need this one-time catch-up). Mirrors the
+now-removed TEMPORARY December 2026 backfill's safety pattern (DEC-048) — dry run returns a
+deterministic `planHash`; apply requires it back, recomputes fresh, and 409s on a mismatch or
+any conflict; one `$transaction`; one count-only `AdminLog` entry (module `guestStays`, never
+a guest name or reservation code).
+
+**Auth:** signed-in `AdminUser`, DB role `admin`, AND the `reports` permission (re-read fresh
+every call) — a manager is rejected even if the permission flag is set.
+
+**`GET`** — read-only diagnostic: every pending/confirmed `Booking` missing a `GuestStay`, and
+every Airbnb `GuestStay` with a reservation code but null dates or `needs_review` status.
+Never writes.
+
+**`POST`, dry run** (synthetic example — real data is supplied at runtime only, never in this
+repo):
+
+```json
+{
+  "stays": [
+    {
+      "confirmationCode": "HM00000001",
+      "bookingDate": "2026-12-06",
+      "startDate": "2026-12-08",
+      "endDate": "2026-12-09",
+      "guestName": "Guest A",
+      "listing": "Cozy 1BR Haven | Solar Power•Netflix•Wi-Fi•5 Pax",
+      "guestCount": 2
+    },
+    { "confirmationCode": "Booking #900", "startDate": "2026-11-23", "endDate": "2026-11-25", "guestName": "Guest B" }
+  ],
+  "includeMissingDirectBookings": true
+}
+```
+
+Returns the plan grouped by action (`airbnbCreate`/`airbnbEnrich`/`airbnbSkip`/
+`airbnbConflict`/`directBookingCreate`/`directBookingSkip`/`directBookingInvalid`), counts,
+and a `planHash` — writes nothing.
+
+**`POST`, apply** — the same body plus `{ "confirm": "APPLY-PAYROLL-BACKFILL", "planHash":
+"<from the dry run>" }`.
+
+**Matching (Airbnb items):** by `externalReservationCode` (case-insensitive) first, else by
+(property, exact dates) among codeless Airbnb rows — same conflict rules as DEC-048. A
+matched row that is `cancelled` is reported (`cancelledExisting: true`) but never written. A
+matched `needs_review` row is resolved to `confirmed` (`statusFixed: true`) only when its
+dates are null or agree with the input — `reservationStatus` is never changed otherwise.
+Enrichment fills a blank `externalReservationCode` and null dates only (never overwrites a
+non-null date that disagrees — flagged `dateMismatch` instead), stores the booked-on date
+only if not already set, and refreshes the listing title sidecar unconditionally. A new
+write's provenance source is `"payroll_backfill"` (`ProvenanceSource`, `src/lib/guest-stay.ts`).
+
+**`Booking #<n>` items / `includeMissingDirectBookings`:** an explicit item projects the named
+Booking (skips if it already has a `GuestStay`; reports `directBookingInvalid` if not found or
+not pending/confirmed); the sweep additionally projects every other pending/confirmed Booking
+with no `GuestStay`, optionally bounded by `directBookingFrom`/`directBookingTo` (matched
+against `checkIn`). The two never double-count the same Booking.
+
+**Only `GuestStay` is ever written** — never `Booking`, `AvailabilityBlock`,
+`ExternalCalendarEvent`, or `PayrollRun`/`PayrollRunRow`.
+
+**A saved draft run is a snapshot** — after running this backfill (or after a fresh email
+sync), any run whose window the changed/created stays touch must be **regenerated** from the
+Payroll page to pick up the new values. A **locked** run is never rewritten retroactively.

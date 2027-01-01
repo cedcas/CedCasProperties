@@ -587,6 +587,79 @@ describe("planAirbnbEmailGuestStayAction — enrichment of an existing stay", ()
     }
   });
 
+  it("a new_reservation confirmation sets the __payroll.bookedOn sidecar to the email's Manila calendar date (DEC-050 follow-up)", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields(),
+      propertyId: 10,
+      candidatesByCode: [],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: new Date("2026-12-06T23:30:00Z"), // 2026-12-07 07:30 Manila
+      now: NOW,
+    });
+    expect(plan.action).toBe("create");
+    if (plan.action === "create") {
+      const provenance = JSON.parse(plan.payload.fieldProvenance);
+      expect(provenance.__payroll).toEqual({ bookedOn: "2026-12-07" });
+    }
+  });
+
+  it("a reminder creating a new row never sets bookedOn — only a real confirmation counts", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "reminder",
+      fields: fields(),
+      propertyId: 10,
+      candidatesByCode: [],
+      candidatesByPropertyAndDates: [],
+      emailMessageDate: NOW,
+      now: NOW,
+    });
+    expect(plan.action).toBe("create");
+    if (plan.action === "create") {
+      const provenance = JSON.parse(plan.payload.fieldProvenance);
+      expect(provenance.__payroll).toBeUndefined();
+    }
+  });
+
+  it("enriching a matched row with a new_reservation email sets bookedOn for the first time, even when nothing else changes", () => {
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields({ guestFirstName: null, guestLastName: null, guestCount: null, reservationCode: null, checkInDate: null, checkOutDate: null }),
+      propertyId: 10,
+      candidatesByCode: [],
+      candidatesByPropertyAndDates: [candidate({ id: 7, externalReservationCode: null })],
+      emailMessageDate: new Date("2026-12-06T00:00:00Z"),
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      const provenance = JSON.parse(plan.payload.fieldProvenance);
+      expect(provenance.__payroll.bookedOn).toBe("2026-12-06");
+    }
+  });
+
+  it("never overwrites an already-stored bookedOn with a later new_reservation/reminder email's date", () => {
+    const alreadyBooked = candidate({
+      id: 7,
+      externalReservationCode: null,
+      fieldProvenance: JSON.stringify({ __payroll: { bookedOn: "2026-12-01" } }),
+    });
+    const plan = planAirbnbEmailGuestStayAction({
+      classification: "new_reservation",
+      fields: fields({ guestCount: 9 }),
+      propertyId: 10,
+      candidatesByCode: [],
+      candidatesByPropertyAndDates: [alreadyBooked],
+      emailMessageDate: new Date("2026-12-20T00:00:00Z"),
+      now: NOW,
+    });
+    expect(plan.action).toBe("update");
+    if (plan.action === "update") {
+      const provenance = JSON.parse(plan.payload.fieldProvenance);
+      expect(provenance.__payroll.bookedOn).toBe("2026-12-01");
+    }
+  });
+
   it("malformed fieldProvenance JSON never crashes the planner — treated as no provenance (item 6)", () => {
     const plan = planAirbnbEmailGuestStayAction({
       classification: "new_reservation",

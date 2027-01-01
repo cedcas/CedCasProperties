@@ -3104,3 +3104,121 @@ split rule as one tested pure function instead of leaving it to manual arithmeti
 ### Supersedes
 
 None — net new. Builds on DEC-045 (UGSR) and DEC-042 (house hours) without changing either.
+
+## DEC-051 — Payroll gap fixes: email-parser blank-line bug, a `__payroll` provenance sidecar for booked-on date + listing title, an admin-only payroll backfill route, and including direct Bookings with no GuestStay projection
+
+Date: 2027-01-01
+Status: Implemented on branch `fix/payroll-gaps-010127` (from `origin/dev` at `aba0ccd`). PR
+not yet opened. No migration — every new fact is stored inside the existing
+`GuestStay.fieldProvenance` JSON text column.
+Area: Website (admin reporting / UGSR email enrichment)
+
+### Decision
+
+The Owner compared the live Payroll (Phase 1, DEC-050) draft runs against his caretaker
+spreadsheet and found three classes of gaps. Root causes, confirmed by reading the code,
+and the fixes:
+
+- **Missing November/December stays had three independent causes, not one:** (a) stays that
+  ended before the Unified Guest Stay Registry existed (2026-12-26) and before the December
+  2026 Booking→GuestStay backfill's scope (DEC-048, December direct bookings only) were
+  never in `GuestStay` at all — the general `planBackfillGuestStaysFromBookings` backfill
+  function has always existed but no route/cron ever invokes it; (b) the Airbnb
+  email-enrichment cron's 30-day lookback from its first real run (2026-12-27) starts around
+  Nov 27, so confirmation emails from Nov 16–26 were never read; (c) **a real parser bug**:
+  `extractCheckInCheckOutDates`/`extractGuestCountFromBody` (`src/lib/airbnb-email.ts`) read
+  the value line as `lines[idx + 1]` — the line immediately after the `Check-in Checkout`/
+  `GUESTS` header — but real Airbnb plain-text bodies sometimes carry a blank line between
+  the header and its value (confirmed against the Owner's real Dec 8/Dec 10 confirmation
+  emails), so every run against those real emails returned null dates. **Fixed**: both
+  extractors now scan forward past blank lines to the next non-blank line
+  (`nextNonBlankLineIndex`), never reading a fixed offset. A blank-line-free body behaves
+  identically to before (no regression).
+- **What the email-sync cron does with null dates, now confirmed and documented:** a
+  `new_reservation`/`reminder` classification with no existing match always **creates** a
+  `GuestStay` row (`confirmed`, source `airbnb_email`) with whatever dates the parser
+  returned — including `null`/`null` when the parser failed. It does not skip or flag these.
+  Payroll's `isEligibleForPayroll` (`src/lib/payroll/row-builder.ts`) requires non-null
+  `checkInDate`/`checkOutDate`, so a null-dates row is silently excluded from every payroll
+  run — a real stay that exists in `GuestStay` but never shows up on a draft, with no error
+  anywhere. The parser fix (above) prevents new occurrences; existing null-dates rows need
+  the backfill route (below) or a future successful email re-match to fill in dates (the
+  cron never re-reads an already-`ProcessedAirbnbEmail` Message-ID, so a row stuck with null
+  dates does not self-heal without new input).
+- **Booking date for an Airbnb row was the import/sync timestamp, not the real "booked on"
+  date** — DEC-050's `ExternalCalendarEvent.firstSeenAt`/`GuestStay.createdAt` fallback is
+  unchanged as the *last-resort* source, but a real fact is now captured and preferred: a
+  **`__payroll` sidecar** inside `GuestStay.fieldProvenance`'s JSON (same pattern as the
+  pre-existing `__airbnbEmail` ordering-guard sidecar, `src/lib/airbnb-email-match.ts`) holds
+  `{ bookedOn?: "YYYY-MM-DD", listingTitle?: string }`. `bookedOn` is set from a
+  `new_reservation` confirmation email's own Date header (converted to its Manila calendar
+  date, `manilaTodayKey`) — never from a reminder or modification email, and never
+  overwritten once set (`src/lib/airbnb-email-match.ts`'s `planAirbnbEmailGuestStayAction`),
+  or from the payroll backfill route's `bookingDate` input. `buildBookingDate`
+  (`src/lib/payroll/row-builder.ts`) prefers this sidecar over the old fallback chain for
+  every non-HIL stay; a HIL direct stay is unchanged (`Booking.createdAt`). Every existing
+  `fieldProvenance` writer already preserves an unknown JSON key across a re-serialize
+  (`parseFieldProvenance`/`serializeFieldProvenance` never strip keys they don't type) — no
+  writer needed a fix for this, confirmed by reading every call site and covered by tests.
+- **"Listing" is no longer always `Property.name`** — DEC-050 assumed `Property.name` still
+  carried an Airbnb-style title in production; it now holds short internal unit names (e.g.
+  "Cozy 1BR Haven") for at least some properties. `buildListing`
+  (`src/lib/payroll/row-builder.ts`) now prefers, in order: the `__payroll.listingTitle`
+  sidecar (set by email sync or the backfill route) → a static per-slug Airbnb title map
+  (the same 5 titles from `docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`'s listing
+  matcher, hardcoded here since nothing else stores the real title) → `Property.name` as the
+  final fallback (unchanged for an unrecognized slug). A HIL direct stay always keeps
+  `Property.name` — untouched.
+- **A new admin-only payroll backfill endpoint**, `POST /api/admin/reports/payroll/backfill`
+  (dry-run/apply, `GET` for a read-only diagnostic) — `src/lib/payroll/backfill.ts` (pure
+  planning) + the route (I/O) — lets Cedric paste in exactly the caretaker-sheet rows his
+  spreadsheet shows that the live drafts are missing, reconciled against `GuestStay` by
+  reservation code then by (property, exact dates), same matching/conflict rules as the
+  now-removed TEMPORARY December 2026 backfill (DEC-048, recovered from git history to reuse
+  its safety pattern: dry-run returns a deterministic `planHash`, apply requires it back and
+  recomputes fresh, 409 on mismatch or any conflict, one `$transaction`, one count-only
+  `AdminLog` entry). Generalized beyond DEC-048: no date-window restriction, richer per-item
+  reporting (a matched row's current status is always echoed back; a `needs_review` match is
+  resolved to `confirmed` only when its dates are null or agree with the input; a `cancelled`
+  match is reported but never written), and enrichment additionally fills the booked-on date
+  and listing title sidecar. Auth: DB role `admin` AND the `reports` permission (a manager
+  holding the permission flag is still rejected, same posture as DEC-048's route). Only
+  `GuestStay` is ever written — never `Booking`, `AvailabilityBlock`, `ExternalCalendarEvent`,
+  or `PayrollRun`/`PayrollRunRow`.
+- **Payroll now also includes a pending/confirmed HIL direct `Booking` with no `GuestStay`
+  row at all** — projected in memory by `fetchEligiblePayrollStays`
+  (`src/lib/payroll-admin.ts`) exactly as `planGuestStayFromBooking` would write it, using a
+  negative synthetic id (`−Booking.id`) so it is never confused with a real `GuestStay.id`.
+  `Booking` itself is never written by this projection. A `Booking` that already has a real
+  `GuestStay` is excluded from the projection query by construction (`guestStay: null`), so
+  nothing is ever double-counted.
+- **A saved draft run is still a snapshot** — regenerating from the Payroll page (existing
+  DEC-050 behavior) is required to pick up any of the above after the backfill route or a
+  fresh email sync runs. A **locked** run is unaffected either way.
+
+### Reason
+
+The Owner found real gaps in production almost immediately after DEC-050 shipped: whole
+stays silently missing from two runs, and every Airbnb row showing the wrong booking date
+and an internal (non-Airbnb) listing name. Each cause needed to be found in the actual code
+(not assumed) because three unrelated systems (the UGSR registry's rollout date, the email
+cron's lookback window, and a real parsing bug) combined to produce the same symptom.
+
+### Implications
+
+- No migration — `bookedOn`/`listingTitle` live inside the existing
+  `GuestStay.fieldProvenance` text column as a sidecar, the same technique already used for
+  `__airbnbEmail`.
+- A saved/locked payroll run from before this fix keeps its old (possibly wrong) Booking
+  date/Listing values until an admin explicitly regenerates its draft — locked runs are
+  never rewritten retroactively, per DEC-050's existing rule.
+- The payroll backfill route is **not** scoped to December 2026 or any other window —
+  unlike DEC-048, it is a permanent admin tool for future gaps of the same shape, gated by
+  the `reports` permission DEC-050 already added.
+- `ProvenanceSource` (`src/lib/guest-stay.ts`) gained a new valid value, `"payroll_backfill"`
+  — an open string, not a DB enum, so this needed no schema change.
+
+### Supersedes
+
+None — additive. Extends DEC-050 (Payroll Phase 1) and DEC-049 (Airbnb email enrichment)
+without changing either's existing behavior for data that was already correct.

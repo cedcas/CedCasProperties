@@ -11,6 +11,7 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { planGuestStayFromBooking } from "@/lib/guest-stay";
 import { formatRunKey, parseRunKey, type RunKeyParts } from "@/lib/payroll/allocate-nights";
 import {
   buildPayrollRowsByRun,
@@ -35,11 +36,13 @@ export class PayrollAdminError extends Error {
 const ELIGIBLE_STAY_SELECT = {
   id: true,
   createdAt: true,
+  sourceChannel: true,
   checkInDate: true,
   checkOutDate: true,
   guestFirstName: true,
   guestLastName: true,
   externalReservationCode: true,
+  fieldProvenance: true,
   reservationStatus: true,
   mergedIntoStayId: true,
   property: { select: { slug: true, name: true } },
@@ -53,14 +56,59 @@ function toSourceStay(row: EligibleStayRow): PayrollSourceStay {
   return {
     id: row.id,
     createdAt: row.createdAt,
+    sourceChannel: row.sourceChannel,
     checkInDate: row.checkInDate!,
     checkOutDate: row.checkOutDate!,
     guestFirstName: row.guestFirstName,
     guestLastName: row.guestLastName,
     externalReservationCode: row.externalReservationCode,
-    property: { name: row.property.name },
+    fieldProvenance: row.fieldProvenance,
+    property: { name: row.property.name, slug: row.property.slug },
     booking: row.booking,
     externalCalendarEvent: row.externalCalendarEvent,
+  };
+}
+
+// ── Missing direct-booking projection (DEC-050 follow-up, Jan 2027) ─────────
+//
+// A HIL direct Booking that is pending/confirmed but never got a GuestStay projection (e.g.
+// it predates the registry, or a sync hook simply never ran) must still show up in payroll —
+// see docs/claude/HIL_FEAT_Admin_Payroll_Report.md. Projected IN MEMORY ONLY, exactly as
+// `planGuestStayFromBooking` would write it; `Booking` is never written by this module. A
+// negative, synthetic `id` (−Booking.id) keeps these rows visibly distinct from a real
+// GuestStay.id in the rendered `guestStayId` column without colliding with one.
+
+const MISSING_DIRECT_BOOKING_SELECT = {
+  id: true,
+  propertyId: true,
+  guestName: true,
+  guestEmail: true,
+  guestPhone: true,
+  guests: true,
+  checkIn: true,
+  checkOut: true,
+  status: true,
+  createdAt: true,
+  property: { select: { slug: true, name: true } },
+} satisfies Prisma.BookingSelect;
+
+type MissingDirectBookingRow = Prisma.BookingGetPayload<{ select: typeof MISSING_DIRECT_BOOKING_SELECT }>;
+
+function projectMissingDirectBooking(row: MissingDirectBookingRow): PayrollSourceStay {
+  const payload = planGuestStayFromBooking(row, null);
+  return {
+    id: -row.id,
+    createdAt: row.createdAt,
+    sourceChannel: "hil",
+    checkInDate: payload.checkInDate,
+    checkOutDate: payload.checkOutDate,
+    guestFirstName: payload.guestFirstName,
+    guestLastName: payload.guestLastName,
+    externalReservationCode: null,
+    fieldProvenance: null,
+    property: { name: row.property.name, slug: row.property.slug },
+    booking: { id: row.id, guestName: row.guestName, createdAt: row.createdAt },
+    externalCalendarEvent: null,
   };
 }
 
@@ -69,18 +117,29 @@ function toSourceStay(row: EligibleStayRow): PayrollSourceStay {
  * {@link isEligibleForPayroll} for the inclusion rule. The Prisma `where` narrows to the
  * cheap, indexed checks; the pure predicate re-checks everything (including the house-slug
  * scope, which has no DB column) so the two never drift apart silently.
+ *
+ * Also includes every pending/confirmed direct Booking with no GuestStay row at all, projected
+ * in memory (see {@link projectMissingDirectBooking}) — never double-counted, since a Booking
+ * with a real GuestStay is excluded from this second query by construction.
  */
 export async function fetchEligiblePayrollStays(db: Db = prisma): Promise<PayrollSourceStay[]> {
-  const rows = await db.guestStay.findMany({
-    where: {
-      reservationStatus: { in: ["confirmed", "completed"] },
-      mergedIntoStayId: null,
-      checkInDate: { not: null },
-      checkOutDate: { not: null },
-    },
-    select: ELIGIBLE_STAY_SELECT,
-  });
-  return rows
+  const [rows, missingBookings] = await Promise.all([
+    db.guestStay.findMany({
+      where: {
+        reservationStatus: { in: ["confirmed", "completed"] },
+        mergedIntoStayId: null,
+        checkInDate: { not: null },
+        checkOutDate: { not: null },
+      },
+      select: ELIGIBLE_STAY_SELECT,
+    }),
+    db.booking.findMany({
+      where: { status: { in: ["pending", "confirmed"] }, guestStay: null },
+      select: MISSING_DIRECT_BOOKING_SELECT,
+    }),
+  ]);
+
+  const stays = rows
     .filter((row) =>
       isEligibleForPayroll({
         reservationStatus: row.reservationStatus,
@@ -91,6 +150,18 @@ export async function fetchEligiblePayrollStays(db: Db = prisma): Promise<Payrol
       })
     )
     .map(toSourceStay);
+
+  const projected = missingBookings.map(projectMissingDirectBooking).filter((stay) =>
+    isEligibleForPayroll({
+      reservationStatus: "confirmed", // pending/confirmed booking status always maps to "confirmed" (reservationStatusFromBookingStatus)
+      mergedIntoStayId: null,
+      checkInDate: stay.checkInDate,
+      checkOutDate: stay.checkOutDate,
+      propertySlug: stay.property.slug,
+    })
+  );
+
+  return [...stays, ...projected];
 }
 
 export type PayrollRunStatus = "not_generated" | "draft" | "locked";
