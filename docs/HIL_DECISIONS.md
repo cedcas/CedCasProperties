@@ -3320,3 +3320,179 @@ route.
 
 None — additive. Extends DEC-045 (UGSR), DEC-049 (Airbnb email enrichment), DEC-050/DEC-051
 (Payroll) without changing any of their decided behavior for data that was already correct.
+
+---
+
+## DEC-053 — Payroll backfill fill/normalize write-ordering fix, automatic Airbnb-email name/
+guest-count backfill on the existing cron, and Guest Stays list pagination
+
+Date: 2027-01-01
+Status: Implemented on branch `fix/gueststay-name-sync-010127` (from `origin/dev` at
+`25ba177`, after PR #172/#171 merged). No migration.
+Area: Website (UGSR / Airbnb email enrichment / admin reporting / admin UI)
+
+### Decision
+
+The Owner ran the DEC-052 payroll backfill on production (29 rows, `normalizeGuestNames:
+true`, `success: true`, dry run showed 8 `airbnbCreate`/18 `airbnbEnrich`/0 `airbnbSkip`) and
+it left one upcoming (Jan 2027) Airbnb stay with no guest name — its confirmation email
+arrived in `INBOX/Airbnb/Reservation` in October 2026, older than the email-sync cron's
+30-day lookback. The Owner must not have to run another console script.
+
+**1. Diagnosis, confirmed by reading the code (no production DB access):**
+
+- **Confirmed — a write-ordering bug in `POST /api/admin/reports/payroll/backfill`.**
+  `planGuestNameNormalization()` (`src/lib/payroll/backfill.ts`) is computed from
+  `nameNormalizeCandidates`, loaded by the route in the SAME pre-transaction read as the
+  Airbnb candidates — so a row the enrich loop just name-filled still shows its OLD stored
+  name to the normalize pass. If that old value is a non-null blank (`""`, whitespace, or an
+  invisible character) rather than `null`, `normalizeGuestNamePair("", "")` resolves to
+  `{ null, null }`, which differs from the stored `""` — so the normalize pass plans a SECOND
+  write for the same row. The route's `ops` array runs `airbnbCreate` → `airbnbEnrich` →
+  `directBookingCreate` → `nameNormalize`, all inside one `prisma.$transaction(ops)`, which
+  executes array entries in order — so the stale-read normalize write lands AFTER the enrich
+  write and silently resets the name back to `null`. With both fields stored as literal
+  `null` (not `""`), `normalizeGuestNamePair(null, null)` also resolves to `{ null, null }`,
+  which DOES equal the stored value — no diff, no bug. This matches the task's own reproduced
+  finding exactly.
+- **Confirmed — a second, independent bug: blank-name detection was inconsistent with
+  whitespace/invisible-only values.** The route's own `isBlankName()` checked only
+  `=== null || === ""`, so a name stored as a lone invisible character (e.g. a leftover
+  U+200B from an earlier unsanitized write) was treated as "already has a name" and the fill
+  never ran at all — silently, with `nameFilled: false` and no error.
+- **Ruled out, by reading the code:** matching (code-first then date-fallback, unchanged and
+  exercised by existing tests); source/channel filters (the Airbnb candidate query has no
+  date-window or status restriction beyond excluding `cancelled`/merged rows — the October
+  email's stay, if it was in the `airbnbEnrich` bucket at all, was FOUND, not skipped); the
+  payroll date-range filters (`directBookingFrom`/`directBookingTo` only gate the
+  missing-direct-booking sweep, never the Airbnb candidate pool); future/upcoming status (no
+  view in this registry excludes upcoming stays from either the backfill or
+  `/admin/guest-stays`); date handling (`checkInDate`/`checkOutDate` fill/mismatch logic is
+  unchanged and untouched by this bug); the admin guest-stays list display
+  (`[guestFirstName, guestLastName].filter(Boolean).join(" ")` correctly renders an empty
+  string as "—" — a cosmetic nuance for a whitespace/invisible-only value, not a data bug, and
+  irrelevant to the backfill write path); a later iCal or email sync overwriting the name
+  (iCal never writes a guest name field at all — DEC-045 Phase 2, confirmed unchanged; the
+  regular email-sync path, `planAirbnbEmailGuestStayAction`, never clears a non-null field and
+  was never the thing that ran here — the email was outside its 30-day lookback).
+- **Fix**: `isBlankName()` now delegates to a new shared `isBlankGuestName()`
+  (`src/lib/guest-name.ts`) — null/empty/whitespace/invisible-only all agree with
+  `normalizeGuestName`'s own definition of "nothing here," used consistently by every blank
+  check in this task (the payroll route, the GET diagnostic's `emptyNameCount`, and the new
+  email name-backfill pass below). The write-ordering bug is fixed by EXCLUDING, not
+  re-ordering: `planPayrollBackfill()` now collects every `existingId` the enrich loop
+  actually name-filled this run and filters `nameNormalizeCandidates` down before calling
+  `planGuestNameNormalization()` — the enrich loop's fill value is already the product of
+  `normalizeGuestName` (via request validation), so it needs no further normalization, making
+  exclusion equivalent to (not a degraded version of) merging the two writes into one. A row
+  normalized but NOT matched by any stay in the request is unaffected — still normalized
+  exactly as DEC-052 built it.
+
+**2. Automatic Airbnb-email name/guest-count backfill (new, runs on the existing cron — no
+owner action required):**
+
+`GET /api/cron/sync-airbnb-emails` (every 15 minutes, production only, DEC-049) now also runs
+`runAirbnbNameBackfillPass()` (`src/lib/airbnb-email-sync.ts`) after its regular poll, on
+every scheduled invocation after this deploys — no console script, no manual trigger, no new
+env var to set. Pure selection/matching rules live in `src/lib/airbnb-name-backfill.ts`:
+
+- **Candidate selection**: every non-merged, non-cancelled `sourceChannel: "airbnb"`
+  `GuestStay` row with NO name at all (both first/last blank, per `isBlankGuestName`) AND a
+  non-blank `externalReservationCode` (nothing to search for without one). Every
+  current/upcoming stay (no `checkOutDate` yet, or on/after today) is ALWAYS included,
+  uncapped — an upcoming guest's name is never starved out by a backlog, and in practice a
+  small property business never has enough simultaneously-upcoming, simultaneously-name-less
+  Airbnb stays for that to run away. Whatever of the 25-row cap (`NAME_BACKFILL_MAX_CANDIDATES`)
+  remains after that is filled with stays that ended within the last 14 days, most-recently-
+  ended first. No new "last attempted" column — a candidate that never finds a match is simply
+  retried, cheaply, every run, without consuming a budget that would starve any other
+  candidate in the same run.
+- **Phase A (DB-only, no IMAP):** checks `ProcessedAirbnbEmail.rawExtract` (a LIKE/`contains`
+  scan, since it's freeform text, not JSON-queryable) for a `trusted`-auth row whose
+  extracted `reservationCode` matches the candidate's code and carries a name — a free fill
+  when a past run already captured the fact but, for whatever reason, never matched a
+  `GuestStay` row with it at the time.
+- **Phase B (targeted IMAP search), only for what Phase A didn't resolve:** a new
+  `searchAirbnbReservationEmailsByCodes()` (`src/lib/airbnb-email-imap.ts`) opens ONE
+  read-only connection for the whole batch and issues one `SEARCH BODY <code>` per remaining
+  candidate's code, with NO `since` date restriction (the regular poll's 30-day lookback is
+  exactly why this stay needed a second pass) and WITHOUT consulting
+  `ProcessedAirbnbEmail`'s dedupe at all — an already-processed Message-ID must never be
+  allowed to block this targeted, code-specific re-read, since it isn't a second pass over the
+  same incremental stream. Same `EXAMINE`/`BODY.PEEK[]` read-only contract, sender-
+  authenticity checks (`evaluateAirbnbEmailAuthenticity`, DEC-049, unchanged), and classify/
+  extract pipeline (`classifyAirbnbEmail`/`extractAirbnbEmailFields`) as the regular sync. A
+  found message is used ONLY when its own extracted `reservationCode` exactly equals (case-
+  insensitive, trimmed) the candidate's stored code — no date-fallback match, since every
+  candidate here already has a code and a date-fallback would risk landing an unrelated
+  reservation's name on the row.
+- **Narrower write than the regular sync**: fills ONLY a blank name pair and, incidentally
+  from the same matched email, a blank `guestCount` — never creates or cancels a stay, never
+  touches dates or `reservationStatus`, never overwrites a non-blank value (both guarded by
+  `planNameBackfillFill()`, independent of the selection filter, as a second line of defense).
+  This pass never writes to `ProcessedAirbnbEmail` at all (keeping the two paths one-way and
+  disjoint — no risk of a backfill-created dedupe row ever shadowing the regular pipeline's
+  own future behavior).
+- **Manually-verified/empty fields**: this registry has no "manually verified but
+  intentionally left blank" marker distinct from "never looked at yet" — `fieldProvenance`
+  only records a `verified: true` entry for a field that has a VALUE (see `guest-stay.ts`).
+  A blank name therefore always means "never set," never "an admin deliberately cleared it,"
+  so filling it is the Owner's stated intent with no ambiguity to resolve.
+- **Isolation**: the regular poll and this pass are wrapped in separate `try`/`catch` blocks
+  in the route — a failure in one is logged (name/code only, same as the existing rule) and
+  never turns the other's result into something it isn't. A name-backfill failure reports
+  `nameBackfill: { error: true }` alongside a still-successful regular-sync response; a
+  regular-sync failure still attempts the name-backfill pass and reports its real outcome
+  alongside the existing `{ error: "sync_failed" }` 500.
+- **Time budget**: a new `NAME_BACKFILL_DEADLINE_MS` (55s, measured from request start) caps
+  this pass separately from the regular poll's existing 45s window — if the regular poll
+  already used up the budget, the pass is skipped for that run (`nameBackfill: { skipped:
+  true, reason: "time_budget" }`) rather than risk the 60s `maxDuration`. Within its own
+  budget, the IMAP search stops starting new per-code searches once the deadline passes,
+  returning whatever it already found.
+- No admin UI ships for reviewing this pass's outcome directly — same "manual enrichment
+  remains the permanent fallback" principle as DEC-049; an admin sees the effect (a filled
+  name) through the existing `/admin/guest-stays` screens.
+
+**3. Guest Stays list pagination (`/admin/guest-stays`):** the page already sliced rows by a
+50-row `PAGE_SIZE` and read `params.page`, but rendered no Previous/Next UI at all, and
+`Math.max(1, Number(params.page) || 1)` both allowed a fractional page (`Number("1.5")`
+doesn't round) and never clamped an out-of-range page to a real one. A new
+`resolveGuestStaysPage()` (`src/lib/guest-stay-admin.ts`, exported alongside the view/filter
+pure logic) uses `Number.parseInt` (truncates a fractional string to a whole page) and clamps
+to `[1, totalPages]`, falling back to page 1 for anything non-numeric, zero, negative, or
+missing. The page now shows "Showing X–Y of Z · Page P of T" with Previous/Next links
+(disabled at the ends) that preserve the current view/house/channel/date filters via a new
+`pageHref()`, separate from the existing `qs()` helper that the view tabs/filter form use
+(which still always drops `page`, correctly resetting to page 1 whenever a filter changes,
+since the filter form's own fields never include `page`).
+
+### Reason
+
+The Owner's stated requirement was that the missing name must be fixed automatically, with no
+further console script — so the fix has two parts: make the one-time backfill tool
+(DEC-051/052) safe against its own write-ordering bug (closing the class of defect, not just
+this one row), and give the standing cron a permanent, narrow second pass that reaches emails
+outside its lookback window without anyone running anything by hand. The pagination fix was a
+separate, unrelated UI gap found in the same admin area the task touched.
+
+### Implications
+
+- No migration. The name-backfill pass's fills reuse the existing `guestFirstName`/
+  `guestLastName`/`guestCount`/`fieldProvenance` columns exactly as the regular email sync
+  already does.
+- The specific October-2026-email stay the Owner found is covered by Phase B on the next
+  scheduled cron run after this deploys — no further owner action. (Phase A would have
+  resolved it for free only if that exact email had, at some past point, been inside the
+  cron's lookback window and already recorded in `ProcessedAirbnbEmail`; the Owner's own
+  account of the timeline makes that unlikely for this particular stay, but Phase A still
+  benefits any OTHER name-less row whose email was captured that way.)
+- `isBlankGuestName()` (`src/lib/guest-name.ts`) is now the one shared definition of "no name
+  on file" — a future write path that needs a blank check should use it rather than writing
+  its own `=== null || === ""`.
+
+### Supersedes
+
+None — additive. Extends DEC-049 (Airbnb email enrichment), DEC-051/DEC-052 (Payroll) without
+changing any of their decided behavior for data that was already correct, and fixes a defect
+in DEC-052's own payroll backfill extension before it caused a second incident.

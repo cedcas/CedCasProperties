@@ -5,16 +5,28 @@
 import { describe, expect, it, vi, beforeEach, afterAll } from "vitest";
 import type { NextRequest } from "next/server";
 
-const { isAirbnbSyncConfigured, loadAirbnbSyncEnvConfig, fetchAirbnbSyncMessages, processAirbnbSyncMessage, dbMock } = vi.hoisted(() => ({
+const {
+  isAirbnbSyncConfigured,
+  loadAirbnbSyncEnvConfig,
+  fetchAirbnbSyncMessages,
+  searchAirbnbReservationEmailsByCodes,
+  processAirbnbSyncMessage,
+  runAirbnbNameBackfillPass,
+  dbMock,
+} = vi.hoisted(() => ({
   isAirbnbSyncConfigured: vi.fn(),
   loadAirbnbSyncEnvConfig: vi.fn(),
   fetchAirbnbSyncMessages: vi.fn(),
+  searchAirbnbReservationEmailsByCodes: vi.fn(),
   processAirbnbSyncMessage: vi.fn(),
+  runAirbnbNameBackfillPass: vi.fn(),
   dbMock: { processedAirbnbEmail: { findMany: vi.fn(async () => []) } },
 }));
 
-vi.mock("@/lib/airbnb-email-imap", () => ({ isAirbnbSyncConfigured, loadAirbnbSyncEnvConfig, fetchAirbnbSyncMessages }));
-vi.mock("@/lib/airbnb-email-sync", () => ({ processAirbnbSyncMessage }));
+const NOOP_NAME_BACKFILL_OUTCOME = { candidatesConsidered: 0, filledFromStoredExtract: 0, filledFromEmailSearch: 0, noMatch: 0 };
+
+vi.mock("@/lib/airbnb-email-imap", () => ({ isAirbnbSyncConfigured, loadAirbnbSyncEnvConfig, fetchAirbnbSyncMessages, searchAirbnbReservationEmailsByCodes }));
+vi.mock("@/lib/airbnb-email-sync", () => ({ processAirbnbSyncMessage, runAirbnbNameBackfillPass }));
 vi.mock("@/lib/prisma", () => ({ prisma: dbMock }));
 
 import { GET } from "@/app/api/cron/sync-airbnb-emails/route";
@@ -35,6 +47,7 @@ afterAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   dbMock.processedAirbnbEmail.findMany.mockResolvedValue([]);
+  runAirbnbNameBackfillPass.mockResolvedValue(NOOP_NAME_BACKFILL_OUTCOME);
   process.env.CRON_SECRET = "test-cron-secret";
 });
 
@@ -135,7 +148,7 @@ describe("GET /api/cron/sync-airbnb-emails — processing and counts", () => {
       const res = await GET(makeRequest("Bearer test-cron-secret"));
       const body = await res.json();
       expect(res.status).toBe(500);
-      expect(body).toEqual({ error: "sync_failed" });
+      expect(body).toEqual({ error: "sync_failed", nameBackfill: NOOP_NAME_BACKFILL_OUTCOME });
       expect(JSON.stringify(body)).not.toContain("super-secret-password");
 
       // The server-side log must never carry the raw error message either (it could contain
@@ -168,7 +181,76 @@ describe("GET /api/cron/sync-airbnb-emails — processing and counts", () => {
       const res = await GET(makeRequest("Bearer test-cron-secret"));
       const body = await res.json();
       expect(res.status).toBe(500);
-      expect(body).toEqual({ error: "sync_failed" });
+      expect(body).toEqual({ error: "sync_failed", nameBackfill: NOOP_NAME_BACKFILL_OUTCOME });
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+});
+
+describe("GET /api/cron/sync-airbnb-emails — name-backfill pass isolation (DEC-053)", () => {
+  function configureHappyPath() {
+    isAirbnbSyncConfigured.mockReturnValue(true);
+    loadAirbnbSyncEnvConfig.mockReturnValue({
+      host: "h",
+      port: 993,
+      user: "u",
+      password: "p",
+      folder: "INBOX/Airbnb/Reservation",
+      mode: "direct",
+      allowedForwarders: [],
+      lookbackDays: 30,
+      maxMessages: 50,
+    });
+    fetchAirbnbSyncMessages.mockResolvedValue([]);
+  }
+
+  it("includes the name-backfill pass's outcome in a successful response", async () => {
+    configureHappyPath();
+    runAirbnbNameBackfillPass.mockResolvedValue({ candidatesConsidered: 2, filledFromStoredExtract: 1, filledFromEmailSearch: 0, noMatch: 1 });
+    const res = await GET(makeRequest("Bearer test-cron-secret"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.nameBackfill).toEqual({ candidatesConsidered: 2, filledFromStoredExtract: 1, filledFromEmailSearch: 0, noMatch: 1 });
+  });
+
+  it("a name-backfill pass failure never turns a successful regular sync into a 500", async () => {
+    configureHappyPath();
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      runAirbnbNameBackfillPass.mockRejectedValue(new Error("boom"));
+      const res = await GET(makeRequest("Bearer test-cron-secret"));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.fetched).toBe(0);
+      expect(body.nameBackfill).toEqual({ error: true });
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it("a regular-sync failure never prevents the name-backfill pass from still being attempted", async () => {
+    isAirbnbSyncConfigured.mockReturnValue(true);
+    loadAirbnbSyncEnvConfig.mockReturnValue({
+      host: "h",
+      port: 993,
+      user: "u",
+      password: "p",
+      folder: "INBOX/Airbnb/Reservation",
+      mode: "direct",
+      allowedForwarders: [],
+      lookbackDays: 30,
+      maxMessages: 50,
+    });
+    fetchAirbnbSyncMessages.mockRejectedValue(new Error("connect failed"));
+    runAirbnbNameBackfillPass.mockResolvedValue({ candidatesConsidered: 1, filledFromStoredExtract: 0, filledFromEmailSearch: 1, noMatch: 0 });
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await GET(makeRequest("Bearer test-cron-secret"));
+      const body = await res.json();
+      expect(res.status).toBe(500);
+      expect(runAirbnbNameBackfillPass).toHaveBeenCalled();
+      expect(body.nameBackfill).toEqual({ candidatesConsidered: 1, filledFromStoredExtract: 0, filledFromEmailSearch: 1, noMatch: 0 });
     } finally {
       consoleErrorSpy.mockRestore();
     }

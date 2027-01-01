@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { toUtcMidnight } from "@/lib/dates";
 import { mapListingTitleToPropertySlug } from "@/lib/airbnb-email";
-import { normalizeGuestName, normalizeGuestNamePair, splitGuestName } from "@/lib/guest-name";
+import { isBlankGuestName, normalizeGuestName, normalizeGuestNamePair, splitGuestName } from "@/lib/guest-name";
 import {
   computeDataCompleteness,
   parseFieldProvenance,
@@ -625,9 +625,12 @@ function buildAirbnbCreateItem(stay: ValidatedAirbnbStay, actorId: number, now: 
   };
 }
 
-/** `true` when both fields are null/absent — "no name on file at all." */
+/** `true` when both fields are "no name on file at all" — null, empty, or whitespace/
+ *  invisible-only (DEC-053; delegates to the shared `isBlankGuestName` so this agrees with
+ *  every other write path's definition of blank, instead of each one drifting on its own
+ *  `=== ""` check). */
 function isBlankName(first: string | null, last: string | null): boolean {
-  return (first === null || first === "") && (last === null || last === "");
+  return isBlankGuestName(first) && isBlankGuestName(last);
 }
 
 /**
@@ -932,8 +935,24 @@ export function planPayrollBackfill(input: PayrollBackfillPlanInput): PayrollBac
     if (mismatch) airbnbNameMismatch.push(mismatch);
   }
 
-  // ── Universal guest-name normalization pass (DEC-052) ───────────────────────
-  const nameNormalize = input.normalizeGuestNames ? planGuestNameNormalization(input.nameNormalizeCandidates, now) : [];
+  // ── Universal guest-name normalization pass (DEC-052/DEC-053) ───────────────
+  //
+  // `nameNormalizeCandidates` is loaded by the caller BEFORE this plan runs, so its rows
+  // reflect the pre-write DB state — in particular, a row the loop above just planned to
+  // name-FILL (airbnbEnrich with `nameFilled: true`) still shows its OLD blank name here. If
+  // that old value happens to be a non-null blank (`""`, whitespace, or invisible-only —
+  // `isBlankGuestName` treats all of these as blank, but `normalizeGuestNamePair` on an empty
+  // string actually returns `null`), the normalize pass would see a "diff" (old `""` vs.
+  // normalized `null`) and plan a SECOND write for the same row that sets the name back to
+  // `null` — landing after the enrich write in the same `$transaction` and silently erasing
+  // the name this very run just filled. Excluding every row already name-filled by the
+  // enrich loop above closes that window: the enrich value is already the product of
+  // `normalizeGuestName` (via `validatePayrollBackfillRequest`), so it needs no further
+  // normalization, and skipping it here is equivalent to (not a degraded version of) merging
+  // the two writes into one.
+  const namesFilledThisRun = new Set(airbnbEnrich.filter((item) => item.nameFilled).map((item) => item.existingId));
+  const nameNormalizeCandidates = input.nameNormalizeCandidates.filter((row) => !namesFilledThisRun.has(row.id));
+  const nameNormalize = input.normalizeGuestNames ? planGuestNameNormalization(nameNormalizeCandidates, now) : [];
 
   // ── Direct HIL bookings ────────────────────────────────────────────────────
   const directBookingCreate: DirectBookingCreateItem[] = [];

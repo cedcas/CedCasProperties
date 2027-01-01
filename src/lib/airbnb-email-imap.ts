@@ -107,6 +107,43 @@ function headerValue(line: string): string {
   return (idx === -1 ? line : line.slice(idx + 1)).trim();
 }
 
+/** Shared by `fetchAirbnbSyncMessages` and `searchAirbnbReservationEmailsByCodes` — parses one
+ *  already-fetched (BODY.PEEK[]) message into the same raw shape both callers return. */
+async function parseFetchedAirbnbMessage(
+  msg: { uid: unknown; source?: Buffer | null; envelope?: { date?: unknown } },
+  config: AirbnbSyncEnvConfig
+): Promise<AirbnbSyncRawMessage | null> {
+  if (typeof msg.uid !== "number" || !msg.source) return null;
+  const parsed = await simpleParser(msg.source);
+  const headerLines = parsed.headerLines ?? [];
+  const authenticationResults = headerLines
+    .filter((h) => h.key === "authentication-results")
+    .map((h) => headerValue(h.line));
+  const receivedSpf = headerLines.filter((h) => h.key === "received-spf").map((h) => headerValue(h.line));
+  const dkimSignatureDomains = headerLines
+    .filter((h) => h.key === "dkim-signature")
+    .map((h) => /\bd=([^;\s]+)/i.exec(h.line)?.[1]?.toLowerCase())
+    .filter((d): d is string => !!d);
+  const returnPathLine = headerLines.find((h) => h.key === "return-path");
+  const fromAddr = parsed.from?.value?.[0];
+  const originalFromAddress = config.mode === "forwarded" ? await findOriginalFromAddress(parsed.attachments ?? []) : null;
+  const envelopeDate = msg.envelope?.date instanceof Date ? msg.envelope.date : null;
+
+  return {
+    uid: msg.uid,
+    messageId: stripAngleBrackets(parsed.messageId ?? null),
+    emailDate: parsed.date ?? envelopeDate ?? new Date(),
+    subject: parsed.subject ?? "",
+    bodyText: (parsed.text ?? "").trim(),
+    fromAddress: fromAddr?.address ? `${fromAddr.name ?? ""} <${fromAddr.address}>`.trim() : null,
+    returnPath: returnPathLine ? headerValue(returnPathLine.line) : null,
+    authenticationResults,
+    receivedSpf,
+    dkimSignatureDomains,
+    originalFromAddress,
+  };
+}
+
 /** Best-effort: locates an original Airbnb sender preserved as an attached message/rfc822
  *  (forwarded mode). Absence is not itself a failure — see airbnb-email-auth.ts. */
 async function findOriginalFromAddress(attachments: { contentType?: string; content?: Buffer }[]): Promise<string | null> {
@@ -163,35 +200,8 @@ export async function fetchAirbnbSyncMessages(
       if (pendingUids.length === 0) return results;
 
       for await (const msg of client.fetch(pendingUids, { uid: true, source: true, envelope: true }, { uid: true })) {
-        if (typeof msg.uid !== "number" || !msg.source) continue;
-        const parsed = await simpleParser(msg.source);
-        const headerLines = parsed.headerLines ?? [];
-        const authenticationResults = headerLines
-          .filter((h) => h.key === "authentication-results")
-          .map((h) => headerValue(h.line));
-        const receivedSpf = headerLines.filter((h) => h.key === "received-spf").map((h) => headerValue(h.line));
-        const dkimSignatureDomains = headerLines
-          .filter((h) => h.key === "dkim-signature")
-          .map((h) => /\bd=([^;\s]+)/i.exec(h.line)?.[1]?.toLowerCase())
-          .filter((d): d is string => !!d);
-        const returnPathLine = headerLines.find((h) => h.key === "return-path");
-        const fromAddr = parsed.from?.value?.[0];
-        const originalFromAddress =
-          config.mode === "forwarded" ? await findOriginalFromAddress(parsed.attachments ?? []) : null;
-
-        results.push({
-          uid: msg.uid,
-          messageId: stripAngleBrackets(parsed.messageId ?? null),
-          emailDate: parsed.date ?? envelopeByUid.get(msg.uid)?.date ?? new Date(),
-          subject: parsed.subject ?? "",
-          bodyText: (parsed.text ?? "").trim(),
-          fromAddress: fromAddr?.address ? `${fromAddr.name ?? ""} <${fromAddr.address}>`.trim() : null,
-          returnPath: returnPathLine ? headerValue(returnPathLine.line) : null,
-          authenticationResults,
-          receivedSpf,
-          dkimSignatureDomains,
-          originalFromAddress,
-        });
+        const parsedMsg = await parseFetchedAirbnbMessage(msg, config);
+        if (parsedMsg) results.push(parsedMsg);
       }
     } finally {
       lock.release();
@@ -201,4 +211,69 @@ export async function fetchAirbnbSyncMessages(
   }
 
   return results.sort((a, b) => a.emailDate.getTime() - b.emailDate.getTime());
+}
+
+/** Safety valve per code — a confirmation code should only ever appear in a handful of
+ *  emails (confirmation, maybe a reminder or an alteration), never a runaway result set. */
+const NAME_BACKFILL_MAX_MESSAGES_PER_CODE = 5;
+
+/**
+ * UGSR Phase 5 extension (DEC-053) — targeted, read-only search for Airbnb reservation
+ * emails carrying a SPECIFIC confirmation code each, with NO lookback-window restriction and
+ * NO consultation of `ProcessedAirbnbEmail`. Used only by the guest-name/guest-count backfill
+ * pass (`runAirbnbNameBackfillPass`, airbnb-email-sync.ts) to reach an old email — e.g. one
+ * that predates this registry, or predates the cron's 30-day lookback at the time it first
+ * ran — that the regular poll (`fetchAirbnbSyncMessages`, `since`-bounded) will never revisit,
+ * and that an already-processed Message-ID must never be allowed to block (the regular poll's
+ * dedupe is irrelevant here: this is a one-off, code-specific re-read, not a second pass over
+ * the same incremental stream).
+ *
+ * One IMAP connection/lock for the whole batch (not one per code) — connect/TLS overhead is
+ * the expensive part, and `codes` is bounded by the caller
+ * (`NAME_BACKFILL_MAX_CANDIDATES`-ish). Stops starting new searches once `deadlineMs`
+ * (`Date.now()` epoch ms) is reached, so a slow mailbox can never blow through the cron's
+ * `maxDuration`; whatever codes were already searched are still returned. Same read-only
+ * EXAMINE/BODY.PEEK[] contract as `fetchAirbnbSyncMessages` — seen/unseen flags are never
+ * altered, nothing is moved, deleted, or sent.
+ */
+export async function searchAirbnbReservationEmailsByCodes(
+  config: AirbnbSyncEnvConfig,
+  codes: string[],
+  deadlineMs: number
+): Promise<Map<string, AirbnbSyncRawMessage[]>> {
+  const resultsByCode = new Map<string, AirbnbSyncRawMessage[]>();
+  if (codes.length === 0) return resultsByCode;
+
+  const client = getAirbnbSyncImapClient(config);
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock(config.folder, { readOnly: true });
+    try {
+      for (const code of codes) {
+        if (Date.now() > deadlineMs) break;
+        const trimmed = code.trim();
+        if (!trimmed) continue;
+
+        const uids = await client.search({ body: trimmed }, { uid: true });
+        if (!uids || uids.length === 0) {
+          resultsByCode.set(code, []);
+          continue;
+        }
+
+        const targetUids = uids.slice(0, NAME_BACKFILL_MAX_MESSAGES_PER_CODE);
+        const messages: AirbnbSyncRawMessage[] = [];
+        for await (const msg of client.fetch(targetUids, { uid: true, source: true, envelope: true }, { uid: true })) {
+          const parsedMsg = await parseFetchedAirbnbMessage(msg, config);
+          if (parsedMsg) messages.push(parsedMsg);
+        }
+        resultsByCode.set(code, messages.sort((a, b) => a.emailDate.getTime() - b.emailDate.getTime()));
+      }
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout().catch(() => {});
+  }
+
+  return resultsByCode;
 }

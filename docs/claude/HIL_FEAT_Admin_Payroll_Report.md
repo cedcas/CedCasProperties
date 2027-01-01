@@ -10,6 +10,12 @@
 > **DEC-052 (same date):** the backfill route gained a `normalizeGuestNames` option (default
 > `true`) that normalizes every stored guest name registry-wide and fills an empty name/guest
 > count on a matched Airbnb row from the payload — see §10's update below.
+> **DEC-053 (2027-01-01):** fixed a write-ordering bug in this route where the normalize pass
+> could clobber a fill from the same run, and a blank-name-detection inconsistency for a
+> whitespace/invisible-only stored name — see §10's second update below. Also added an
+> unrelated, automatic email-based name backfill on the standing `sync-airbnb-emails` cron
+> (no route change in this file) — see `docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md`
+> §8's addendum and DEC-053 for the full detail.
 
 ## 1. What this delivers
 
@@ -298,3 +304,32 @@ the same route without changing the confirm string or the dry-run/apply/`planHas
 - `normalizeGuestNames: false` disables both the universal pass and the fill/mismatch checks,
   leaving the pre-existing code/dates/booked-on/listing/status behavior unaffected either way.
 - `GET`'s diagnostic gained `emptyNameCount`/`unnormalizedNameCount` (counts only, no names).
+
+### Write-ordering and blank-detection fix (DEC-053, Jan 2027)
+
+The Owner ran the above with real production data (29 rows) and one upcoming Airbnb stay
+came out of it still name-less. Root cause, confirmed by reading the code: `planPayrollBackfill()`
+loads `nameNormalizeCandidates` in the SAME pre-transaction read as the Airbnb candidates, so
+a row the enrich loop just name-filled this run still shows its OLD stored name to the
+normalize pass. If that old value was a non-null blank (`""`, whitespace, or an invisible
+character — NOT a literal `null`), `normalizeGuestNamePair()` resolves it to `{ null, null }`,
+which differs from the stored `""` — so the normalize pass planned a second write for the
+same row, and since the route's op list runs `airbnbEnrich` before `nameNormalize` inside one
+`$transaction`, that second write landed after the fill and reset the name back to `null`. A
+row stored as literal `null`/`null` never triggered this (no diff), which is why it wasn't
+caught earlier. A second, independent bug: `isBlankName()` checked only `=== null || ===
+""`, so a name stored as a lone invisible/whitespace character was treated as "already has a
+name" and the fill silently never ran.
+
+**Fixed**: `isBlankName()` now delegates to a new shared `isBlankGuestName()`
+(`src/lib/guest-name.ts`) so every blank check in this route (the fill check, and the `GET`
+diagnostic's `emptyNameCount`) agrees with `normalizeGuestName`'s own definition of blank.
+`planPayrollBackfill()` now collects every `existingId` the enrich loop actually name-filled
+this run and excludes those rows from `nameNormalizeCandidates` before running
+`planGuestNameNormalization()` — the enrich fill value is already fully normalized (it comes
+from the same `normalizeGuestName()` call the request validator applies), so excluding it is
+equivalent to merging the two writes into one, not a degraded version of normalizing it. A
+row normalized but not matched by any stay in the request is completely unaffected. See
+DEC-053 for the full decision record, including what this session ruled out (matching,
+filters, date handling, display, a later sync overwriting the name) before settling on this
+root cause.

@@ -145,6 +145,26 @@ export function filterGuestStays<T extends GuestStayFilterRow>(
   });
 }
 
+// ── List pagination ──────────────────────────────────────────────────────────
+
+export const GUEST_STAYS_PAGE_SIZE = 50;
+
+/**
+ * Resolves `/admin/guest-stays`'s `?page=` search param against the current filtered
+ * row count. Any malformed value (missing, non-numeric, fractional, zero, negative, or past
+ * the last page) falls back to the nearest valid page — 1 when `totalCount` is 0, 1 when the
+ * raw value parses to less than 1, and the last page when it overshoots — so the page is
+ * always renderable and never silently returns an empty table for a stale bookmark/link.
+ * `Number.parseInt` (not `Number`) so a fractional string ("1.5") truncates to a whole page
+ * number instead of producing a non-integer `page` that would slice the row array oddly.
+ */
+export function resolveGuestStaysPage(rawPage: string | undefined, totalCount: number, pageSize: number = GUEST_STAYS_PAGE_SIZE): number {
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const parsed = rawPage === undefined ? NaN : Number.parseInt(rawPage, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(parsed, totalPages);
+}
+
 // ── Admin guest-detail edits (§6.3 action 1, DEC-015 precedent) ─────────────
 
 const ADMIN_EDITABLE_CONTACT_FIELDS = ["guestFirstName", "guestLastName", "guestPhone", "guestEmail", "guestCount"] as const;
