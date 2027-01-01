@@ -849,6 +849,40 @@ from the regular pipeline's own dedupe state). See DEC-053 for the full decision
 including the write-ordering bug this same session found and fixed in the payroll backfill
 (DEC-052)'s normalize pass.
 
+**Provider-neutral inbound webhook (DEC-055, Jan 2027).** The Owner approved forwarding
+Airbnb reservation emails from his Titan mailbox to a dedicated inbound address so the
+registry updates as reservations arrive, instead of waiting for the daily cron — which stays
+unchanged as the backup path (DEC-054). The inbound PROVIDER (Resend inbound, Postmark
+inbound, Cloudflare Email Worker) is not yet chosen, so only the provider-neutral receiving
+endpoint was built: `POST /api/webhooks/airbnb-email` accepts raw MIME or JSON (`{ raw:
+base64 }` or structured fields), parsed by a new `src/lib/airbnb-webhook-adapter.ts`, and
+reuses `processAirbnbSyncMessage` unchanged for every write. Two NEW, separate security
+layers: a fail-closed gateway secret (`AIRBNB_INBOUND_WEBHOOK_SECRET`, Bearer or HMAC with a
+replay-bounding timestamp — `src/lib/airbnb-webhook-auth.ts`) authenticates the HTTP caller,
+and a from-scratch cryptographic DKIM verifier (`src/lib/airbnb-webhook-dkim.ts`, RFC 6376,
+Node's built-in `crypto`/`dns` only) authenticates the email CONTENT against Airbnb's own
+DNS-published key — deliberately NOT the existing header-trust logic in
+`airbnb-email-auth.ts`, which is only safe for the IMAP cron because those headers are added
+by Cedric's own mailbox provider, a hop this webhook has no equivalent of. A message with no
+raw MIME (structured-JSON-only) can never be cryptographically verified and is always
+`untrusted_source` — the documented gap to close once a provider guaranteeing byte-exact raw
+MIME delivery is chosen. Idempotency/duplicate-prevention needed NO new mechanism: the
+existing `ProcessedAirbnbEmail.messageId` dedupe and the existing match-by-
+`externalReservationCode` logic in `airbnb-email-match.ts` together already guarantee one
+`GuestStay` per reservation regardless of how many times, or under how many different
+Message-IDs, it arrives — proven by a new test driving `processAirbnbSyncMessage` twice with
+different Message-IDs for the same code. **Same-day review fixes (Jan 2027):** an untrusted
+webhook delivery no longer persists under the real Message-ID (so it can never block the
+genuine email's later arrival via the cron or a verified retry); transient DNS failures
+during DKIM verification now return `503` without recording anything instead of being
+misclassified as untrusted; the adapter now offers both the outer message and an attached
+original as DKIM candidates and processes whichever one's bytes actually verified; the DKIM
+verifier now covers all four canonicalization combinations, rejects duplicate
+From/Subject/Message-ID/Date headers, and requires `From:` to be an Airbnb domain aligned
+with the signature's `d=`; Bearer auth is checked before any body read and HMAC auth streams
+with a bounded size cap; structured-JSON fields of the wrong type return `400` instead of
+throwing. See DEC-055 (including its "Review fixes" addendum) for the full decision record.
+
 ---
 
 ## 9. Security and privacy requirements
