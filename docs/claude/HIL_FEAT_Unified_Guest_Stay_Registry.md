@@ -849,6 +849,74 @@ from the regular pipeline's own dedupe state). See DEC-053 for the full decision
 including the write-ordering bug this same session found and fixed in the payroll backfill
 (DEC-052)'s normalize pass.
 
+**Provider-neutral inbound webhook (DEC-055, Jan 2027).** The Owner approved forwarding
+Airbnb reservation emails from his Titan mailbox to a dedicated inbound address so the
+registry updates as reservations arrive, instead of waiting for the daily cron — which stays
+unchanged as the backup path (DEC-054). The inbound PROVIDER (Resend inbound, Postmark
+inbound, Cloudflare Email Worker) is not yet chosen, so only the provider-neutral receiving
+endpoint was built: `POST /api/webhooks/airbnb-email` accepts raw MIME or JSON (`{ raw:
+base64 }` or structured fields), parsed by a new `src/lib/airbnb-webhook-adapter.ts`, and
+reuses `processAirbnbSyncMessage` unchanged for every write. Two NEW, separate security
+layers: a fail-closed gateway secret (`AIRBNB_INBOUND_WEBHOOK_SECRET`, Bearer or HMAC with a
+replay-bounding timestamp — `src/lib/airbnb-webhook-auth.ts`) authenticates the HTTP caller,
+and a from-scratch cryptographic DKIM verifier (`src/lib/airbnb-webhook-dkim.ts`, RFC 6376,
+Node's built-in `crypto`/`dns` only) authenticates the email CONTENT against Airbnb's own
+DNS-published key — deliberately NOT the existing header-trust logic in
+`airbnb-email-auth.ts`, which is only safe for the IMAP cron because those headers are added
+by Cedric's own mailbox provider, a hop this webhook has no equivalent of. A message with no
+raw MIME (structured-JSON-only) can never be cryptographically verified and is always
+`untrusted_source` — the documented gap to close once a provider guaranteeing byte-exact raw
+MIME delivery is chosen. Idempotency/duplicate-prevention needed NO new mechanism: the
+existing `ProcessedAirbnbEmail.messageId` dedupe and the existing match-by-
+`externalReservationCode` logic in `airbnb-email-match.ts` together already guarantee one
+`GuestStay` per reservation regardless of how many times, or under how many different
+Message-IDs, it arrives — proven by a new test driving `processAirbnbSyncMessage` twice with
+different Message-IDs for the same code. **Same-day review fixes (Jan 2027):** an untrusted
+webhook delivery no longer persists under the real Message-ID (so it can never block the
+genuine email's later arrival via the cron or a verified retry); transient DNS failures
+during DKIM verification now return `503` without recording anything instead of being
+misclassified as untrusted; the adapter now offers both the outer message and an attached
+original as DKIM candidates and processes whichever one's bytes actually verified; the DKIM
+verifier now covers all four canonicalization combinations, rejects duplicate
+From/Subject/Message-ID/Date headers, and requires `From:` to be an Airbnb domain aligned
+with the signature's `d=`; Bearer auth is checked before any body read and HMAC auth streams
+with a bounded size cap; structured-JSON fields of the wrong type return `400` instead of
+throwing. See DEC-055 (including its "Review fixes" addendum) for the full decision record.
+
+**Resend adapter (DEC-055 addendum, same day).** The Owner chose **Resend inbound** as the
+provider, clearing the "not yet chosen" gap above. Domain `in.haveninlipa.com` is configured
+in Resend for receiving only; a Resend webhook for `email.received` POSTs to the SAME route,
+`https://haveninlipa.com/api/webhooks/airbnb-email`. Resend's `email.received` event carries
+METADATA ONLY (`email_id`/`from`/`to`/`subject`/`message_id`) — never the message bytes, so a
+new `src/lib/airbnb-resend-adapter.ts` fetches the original separately: `GET /emails/
+receiving/{email_id}` (via the installed `resend` 6.9.3 SDK) returns a short-lived signed
+`raw.download_url`, downloaded (`https:` only, streamed with a 4 MiB cap) to get the
+byte-exact raw MIME — never the API response's own parsed `html`/`text`/`headers` — which
+then flows through the EXACT SAME `parseAirbnbWebhookBody`/DKIM/`processAirbnbSyncMessage`
+pipeline as any other raw-MIME delivery. Detected ahead of the generic path (any
+`svix-id`/`svix-timestamp`/`svix-signature` header routes to this branch — Resend signs every
+webhook with Svix) and authenticated by its OWN two-step fail-closed check, never sharing a
+credential with the generic path: `AIRBNB_RESEND_WEBHOOK_SECRET` (Svix signature over the
+exact raw request body, verified using `svix`'s `Webhook` class directly — a direct dependency
+of the installed `resend` package, not a new one — rather than constructing a `Resend` client
+merely to verify a signature, since that verification must succeed/fail independent of
+whether the API key below is even configured; unset → `503`, invalid/missing/stale → `401`)
+THEN, only once a verified event's type is confirmed `email.received`, `AIRBNB_RESEND_API_KEY`
+(unset → `503`). Every other verified Resend event type (e.g. a sending-side event on an
+account that also sends mail) is `200 { outcome: "ignored" }`, no write. A permanent `404`
+(from either the Resend API or the download URL) is `200` ignored, nothing written; an
+oversized download is `413`; anything else transient (network/`429`/5xx/missing or
+non-`https` download URL) is `502`, nothing written, so Resend's own retry logic gets another
+chance. Idempotency needed no new mechanism — the fetched raw MIME reaches the same
+`ProcessedAirbnbEmail.messageId` dedupe and `externalReservationCode` matching as every other
+delivery shape. No PII in logs, plus a `provider: "resend" | "generic"` log-only label (never
+in the response body). **New env vars the Owner must add in Vercel** (no value recorded
+anywhere in this repo): `AIRBNB_RESEND_WEBHOOK_SECRET`, `AIRBNB_RESEND_API_KEY` —
+`AIRBNB_INBOUND_WEBHOOK_SECRET` (generic path) is unaffected and never interchangeable with
+either. No migration, no schema change, no database/mailbox connection, no call to the real
+Resend API made by this work (tests mock `fetch` and the `resend` SDK). See DEC-055's own
+"Resend adapter addendum" for the full decision record.
+
 ---
 
 ## 9. Security and privacy requirements
