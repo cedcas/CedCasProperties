@@ -58,13 +58,40 @@ export const SEO_FIELD_MAX = 300;
 export const TITLE_SUFFIX = " | Haven in Lipa";
 
 /**
+ * Trailing words that read as "cut off mid-thought" when left dangling at the
+ * end of a clamped title (2026-12 SEO review: "Mickey-Themed Family Staycation
+ * House in | Haven in Lipa" — the word-boundary cut in `clampSeoTitle` landed
+ * right after "in"). Checked case-insensitively, one word at a time, so a
+ * chain of them ("... House in the") is fully stripped, not just the last.
+ */
+const DANGLING_TRAILING_WORDS = new Set([
+  "in", "with", "for", "and", "the", "a", "of", "to", "near",
+]);
+
+/** Repeatedly strips a single trailing `DANGLING_TRAILING_WORDS` token, never emptying the string. */
+function stripDanglingTrailingWords(title: string): string {
+  let out = title;
+  for (;;) {
+    const match = out.match(/\s(\S+)$/);
+    if (!match) return out;
+    if (!DANGLING_TRAILING_WORDS.has(match[1].toLowerCase())) return out;
+    const next = out.slice(0, -match[0].length).trim();
+    if (!next) return out;
+    out = next;
+  }
+}
+
+/**
  * Clamps a page title (after `stripBrandSuffix`) so the rendered `<title>` —
  * this string plus the root layout's `TITLE_SUFFIX` — fits Google's ~60-char
  * SERP truncation budget (2026-12-01 SEO review: seeded property titles were
  * rendering at 77–89 chars). Cuts only at a trailing segment/word boundary,
  * never mid-word, so a long seeded `seoTitle` degrades by dropping trailing
  * detail (amenity lists, taglines) — the property name and "Lipa City" that
- * these titles are built to lead with stay intact at the front.
+ * these titles are built to lead with stay intact at the front. The word-
+ * boundary cut can still land on a preposition/article/conjunction ("... in",
+ * "... for the"); `stripDanglingTrailingWords` removes those afterward so the
+ * rendered title never ends on one (2026-12 SEO review).
  */
 export function clampSeoTitle(title: string): string {
   const budget = SEO_TITLE_TARGET - TITLE_SUFFIX.length;
@@ -78,7 +105,8 @@ export function clampSeoTitle(title: string): string {
     const lastSpace = cut.lastIndexOf(" ");
     if (lastSpace > 0) cut = cut.slice(0, lastSpace);
   }
-  return cut.replace(/[\s,;:–—-]+$/, "").trim();
+  cut = cut.replace(/[\s,;:–—-]+$/, "").trim();
+  return stripDanglingTrailingWords(cut);
 }
 
 /**
