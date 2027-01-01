@@ -3035,3 +3035,72 @@ at `*/15 * * * *` — the same cadence recommended above — superseding the "no
 fail-closed `CRON_SECRET` auth, read-only IMAP, and every other decided behavior are
 unchanged; only the schedule entry and the route's header comment were touched
 (`chore/schedule-airbnb-email-sync-cron`).
+
+---
+
+## DEC-050 — Admin Reports: Payroll (Phase 1) — 7-column caretaker table from `GuestStay`, the long-stay split rule, and a new `reports` permission module
+
+Date: 2027-01-01
+Status: Phase 1 implemented. Built on `feature/admin-payroll-report-010127` (from
+`origin/dev` at `75bdeb3`). PR not yet opened. New migration (additive) — see Implications.
+Not applied to any database.
+Area: Website (admin reporting)
+
+### Decision
+
+The Owner requested (2027-01-01) a new admin-only Reports → Payroll screen to replace the
+caretaker payroll table previously compiled by hand from the Airbnb and HIL reports into a
+spreadsheet twice a month. Phase 1 decisions, in full detail in
+[docs/claude/HIL_FEAT_Admin_Payroll_Report.md](claude/HIL_FEAT_Admin_Payroll_Report.md):
+
+- **Exactly 7 columns**, in order: Confirmation code, Booking date, Start date, End date,
+  Nights, Guest, Listing. Built from the existing `GuestStay` registry (UGSR,
+  [DEC-045](#dec-045--unified-guest-stay-registry-ugsr-phase-1-p02-gueststay-is-a-one-way-additive-projection-of-bookingexternalcalendarevent-never-a-second-availability-engine)),
+  never a new source of truth for bookings.
+- **"Listing" is `Property.name`, not a new stored field** — confirmed to be the closest
+  available fact to an actual Airbnb listing title (the iCal/email matcher only ever derives
+  a property slug from title keyword fragments; it never stores the title text itself).
+- **"Booking date" for an Airbnb stay is `ExternalCalendarEvent.firstSeenAt`** (when HIL's
+  sync first detected the reservation) — a documented approximation, not the real
+  third-party "booked on" date, which is not captured anywhere in this registry.
+- **Included statuses: `confirmed` and `completed`**; `cancelled`, `needs_review`, and any
+  merged-away stay (`mergedIntoStayId` set) are excluded. `manual` stays get no
+  special-casing beyond that same rule.
+- **The long-stay split is the Owner's final rule (stated explicitly as final, no
+  reconsideration expected):** under 15 total nights, a stay's every night goes to the run
+  containing its **start date**, never split, even if it crosses into the next run's
+  window; 15 nights or more splits **by night date** across however many runs the nights
+  touch, with no cap on the number of runs. Implemented once, as a pure function
+  `allocateNights()` (`src/lib/payroll/allocate-nights.ts`), used everywhere a row is built.
+- **A new `AdminPermission.reports` module** gates every `/admin/reports/*` page and
+  `/api/admin/reports/*` route — chosen over reusing `bookings` because payroll is a
+  distinct administrative capability (caretaker compensation), and scoped to cover every
+  future report under `/admin/reports`, not one module per report.
+- **Auto-save-and-lock cron** (`/api/cron/payroll-runs`, daily 15:00 UTC / 11:00 PM Manila,
+  `vercel.json`) generates and locks the 1st-half run on the 15th and the 2nd-half run on
+  the month's last calendar day (Manila), computed by `runToGenerateForManilaToday()` since
+  Vercel Cron cannot express "last day of month" directly. **A locked run never changes**
+  when bookings are edited later — enforced by one function, `saveGeneratedRun()`, refusing
+  to touch an already-locked run, shared by the cron, the admin "Generate/regenerate"
+  action, and the admin "backfill a past run" action (the same call with `lock: true`).
+
+### Reason
+
+Manual spreadsheet compilation from two separate reports is slow and error-prone, and the
+Owner's prior spreadsheet had already miscounted a real long-stay split (12/16 instead of
+the correct 13/15/8 for a Nov 18 → Dec 24 stay) — the explicit motivation for writing the
+split rule as one tested pure function instead of leaving it to manual arithmetic each run.
+
+### Implications
+
+- New migration `prisma/migrations/20270101000000_add_payroll_run/` (additive only — one
+  new `AdminPermission` column, two new tables, no existing table touched) is **not applied
+  to any database by this change** — per [DEC-026](#dec-026), an operator must apply it to
+  dev before the merge-to-`dev` build passes the release gate, and the Owner must approve +
+  apply it to production before any future `dev`→`main` release.
+- Phase 1 is the 7-column table only — no caretaker assignment/rate, no payment
+  calculation, and no report under `/admin/reports` other than Payroll.
+
+### Supersedes
+
+None — net new. Builds on DEC-045 (UGSR) and DEC-042 (house hours) without changing either.

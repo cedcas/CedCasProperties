@@ -607,6 +607,48 @@ model ProcessedAirbnbEmail {
   @@unique([messageId(length: 768)], map: "ProcessedAirbnbEmail_messageId_key")
 }
 
+// ─── Admin Reports — Payroll (Phase 1), Jan 2027 ────────────────────────────
+// A caretaker payroll run covers either the 1st–15th or the 16th–end of a calendar month.
+// Rows are a snapshot of GuestStay data at generation time, kept as child rows (not a JSON
+// blob) so the run reproduces exactly and stays queryable. Never read by availability.ts,
+// booking logic, or GuestStay itself — a one-way report, same posture as GuestStay's own
+// relationship to Booking. See docs/claude/HIL_FEAT_Admin_Payroll_Report.md and DEC-050.
+model PayrollRun {
+  id            Int             @id @default(autoincrement())
+  runKey        String          @unique // e.g. "2027-01-H1" — year-month-half, see src/lib/payroll/allocate-nights.ts
+  year          Int
+  month         Int // 1-12
+  half          Int // 1 | 2
+  status        String          @default("draft") // draft | locked — a locked run never changes when bookings are edited later
+  totalNights   Int             @default(0) // sum of rows[].nights at generation time, kept for quick display
+  generatedAt   DateTime?
+  generatedById Int? // AdminUser.id; plain Int, no relation — same pattern as AvailabilityBlock.createdById
+  lockedAt      DateTime?
+  lockedById    Int?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  rows          PayrollRunRow[]
+
+  @@index([year, month, half])
+}
+
+model PayrollRunRow {
+  id               Int        @id @default(autoincrement())
+  payrollRun       PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  payrollRunId     Int
+  guestStayId      Int? // GuestStay.id; plain Int, no relation — same pattern as ProcessedAirbnbEmail.matchedGuestStayId
+  sortIndex        Int        @default(0) // deterministic display order within the run
+  confirmationCode String // "Booking #<n>" for HIL, the Airbnb code otherwise
+  bookingDate      DateTime
+  startDate        DateTime // UTC midnight — the stay's full check-in, even when split across runs
+  endDate          DateTime // UTC midnight, EXCLUSIVE — the stay's full check-out, even when split across runs
+  nights           Int // nights allocated to THIS run only — see allocateNights()
+  guestName        String
+  listing          String
+
+  @@index([payrollRunId, sortIndex])
+}
+
 model Testimonial {
   id         Int      @id @default(autoincrement())
   property   Property @relation(fields: [propertyId], references: [id])
@@ -663,6 +705,10 @@ model AdminPermission {
   // UGSR Phase 3 (P04), Dec 2026 — gates every /admin/guest-stays route and page, and
   // lock-credential actions (same module, §12 item 6 of the UGSR spec).
   guestStays     Boolean   @default(false)
+  // Admin Reports (Payroll Phase 1, Jan 2027) — gates every /admin/reports/* route and
+  // page, same pattern as guestStays above. One module covers every report, not just
+  // payroll, so a future report under /admin/reports never needs its own migration.
+  reports        Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 }

@@ -4,6 +4,40 @@
 
 ---
 
+## 2027-01-01 — Admin Reports: Payroll (Phase 1) (feature/admin-payroll-report-010127)
+
+Area: Website
+
+Status: Built on `feature/admin-payroll-report-010127`, not yet committed/pushed, no PR. New
+migration (additive) — see [DEC-050](HIL_DECISIONS.md) — **not applied to any database.**
+
+### Outcome
+New admin-only `/admin/reports` (Reports) → `/admin/reports/payroll` (Payroll) screen
+replacing the caretaker payroll table Cedric compiled by hand from the Airbnb and HIL
+reports. Built from the existing `GuestStay` registry (UGSR,
+[DEC-045](HIL_DECISIONS.md)) — exactly 7 columns (Confirmation code, Booking date, Start
+date, End date, Nights, Guest, Listing), `M/D/YY` dates, one row per stay per run it touches.
+Two pure modules carry the decision logic: `src/lib/payroll/allocate-nights.ts`
+(`allocateNights()` — the Owner's final long-stay split rule: under 15 nights stays whole in
+its start run, 15+ splits by night date across however many runs it touches, verified
+against all three Owner-given examples) and `src/lib/payroll/row-builder.ts` (column
+sourcing + eligibility: `confirmed`/`completed` only, `cancelled`/`needs_review`/merged-away
+excluded, Original Haven/Mickey listings only). DB-backed read/generate/lock lives in
+`src/lib/payroll-admin.ts`. A new auto-save-and-lock cron (`/api/cron/payroll-runs`, daily
+15:00 UTC, `vercel.json`) locks the 1st-half run on the 15th and the 2nd-half run on the
+month's last day (Manila); the same underlying function also backs the admin
+"Generate/regenerate" (unlocked only) and "backfill a past run" (generate-and-lock) actions,
+so "a locked run never changes" is enforced in exactly one place. New `AdminPermission.reports`
+module (migration `20270101000000_add_payroll_run/`, additive: 1 column + `PayrollRun`/
+`PayrollRunRow` tables) gates the whole section; added to the Users admin screen. Detail page
+has a "Copy table" button producing tab-separated values (header row, stripped
+tabs/newlines) for pasting into Excel/Zoho/Sheets. Lint/typecheck/`vitest run` clean, 60 new
+tests (3 timezone projects × 20 test cases) covering run assignment, the 14/15-night
+boundary, month-end crossings (including Feb 28/29), all three Owner split examples,
+confirmation-code formatting, statuses, `M/D/YY` formatting, TSV output, and the cron's
+date decision. See [docs/claude/HIL_FEAT_Admin_Payroll_Report.md](claude/HIL_FEAT_Admin_Payroll_Report.md)
+for full detail.
+
 ## 2026-12-26 — Schedule the Airbnb email enrichment cron in vercel.json (chore/schedule-airbnb-email-sync-cron)
 
 Area: Website

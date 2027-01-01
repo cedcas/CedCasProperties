@@ -10,6 +10,7 @@ const MODULES = [
   { key: "logs", label: "Logs" },
   { key: "userManagement", label: "User Management" },
   { key: "guestStays", label: "Guest Stays" },
+  { key: "reports", label: "Reports" },
 ] as const;
 
 type ModuleKey = (typeof MODULES)[number]["key"];
@@ -23,6 +24,7 @@ interface Permissions {
   logs: boolean;
   userManagement: boolean;
   guestStays: boolean;
+  reports: boolean;
 }
 
 interface AdminUser {
@@ -35,7 +37,7 @@ interface AdminUser {
 }
 
 function defaultPermissions(): Permissions {
-  return { properties: false, bookings: false, messages: false, testimonials: false, promoCodes: false, logs: false, userManagement: false, guestStays: false };
+  return { properties: false, bookings: false, messages: false, testimonials: false, promoCodes: false, logs: false, userManagement: false, guestStays: false, reports: false };
 }
 
 export default function UsersClient({
@@ -67,7 +69,7 @@ export default function UsersClient({
       password: "",
       role: u.role as "admin" | "manager",
       permissions: u.permissions
-        ? { properties: u.permissions.properties, bookings: u.permissions.bookings, messages: u.permissions.messages, testimonials: u.permissions.testimonials, promoCodes: u.permissions.promoCodes, logs: u.permissions.logs, userManagement: u.permissions.userManagement, guestStays: u.permissions.guestStays }
+        ? { properties: u.permissions.properties, bookings: u.permissions.bookings, messages: u.permissions.messages, testimonials: u.permissions.testimonials, promoCodes: u.permissions.promoCodes, logs: u.permissions.logs, userManagement: u.permissions.userManagement, guestStays: u.permissions.guestStays, reports: u.permissions.reports }
         : defaultPermissions(),
     });
     setError("");
