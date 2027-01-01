@@ -241,6 +241,11 @@ describe("parseGuestCountLine / extractGuestCountFromBody", () => {
     const body = confirmationBody("Cozy 1BR Haven", "Mon, Dec 28, 2026   Tue, Dec 29, 2026", "2 adults, 3 children");
     expect(extractGuestCountFromBody(body)).toBe(5);
   });
+
+  it("skips a blank line between the GUESTS header and its value (real-body bug, DEC-050 follow-up)", () => {
+    const body = ["GUESTS", "", "2 adults, 3 children"].join("\n");
+    expect(extractGuestCountFromBody(body)).toBe(5);
+  });
 });
 
 describe("extractCheckInCheckOutDates", () => {
@@ -274,6 +279,28 @@ describe("extractCheckInCheckOutDates", () => {
     const { checkInDate, checkOutDate } = extractCheckInCheckOutDates(body, new Date("2026-12-20T00:00:00Z"));
     expect(checkInDate?.toISOString()).toBe("2026-12-28T00:00:00.000Z");
     expect(checkOutDate?.toISOString()).toBe("2026-12-29T00:00:00.000Z");
+  });
+
+  it("reads the date line when a blank line separates it from the Check-in/Checkout header (real-body bug, DEC-050 follow-up)", () => {
+    const body = [
+      "Cozy 1BR Haven",
+      "Entire home/apt",
+      "",
+      "Check-in     Checkout",
+      "",
+      "Tue, Dec 8   Wed, Dec 9",
+      "",
+      "GUESTS",
+      "2 adults",
+    ].join("\n");
+    const { checkInDate, checkOutDate } = extractCheckInCheckOutDates(body, new Date("2026-12-08T09:00:00Z"));
+    expect(checkInDate?.toISOString()).toBe("2026-12-08T00:00:00.000Z");
+    expect(checkOutDate?.toISOString()).toBe("2026-12-09T00:00:00.000Z");
+  });
+
+  it("still returns nulls when only blank lines follow the header (no value line at all)", () => {
+    const body = ["Check-in     Checkout", "", ""].join("\n");
+    expect(extractCheckInCheckOutDates(body, new Date())).toEqual({ checkInDate: null, checkOutDate: null });
   });
 });
 

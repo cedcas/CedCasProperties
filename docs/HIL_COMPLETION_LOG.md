@@ -4,6 +4,31 @@
 
 ---
 
+## 2027-01-01 — Admin Reports: Payroll gap fixes (DEC-051)
+
+Area: Website/Application (admin reporting, UGSR Airbnb email enrichment)
+
+Status: Built and tested on `fix/payroll-gaps-010127` (from `origin/dev` at `aba0ccd`), committed locally, not pushed, no PR.
+
+### Outcome
+The Owner compared live Payroll (Phase 1, [DEC-050](HIL_DECISIONS.md)) draft runs against his caretaker spreadsheet and found missing stays and wrong Booking-date/Listing values. Investigated and fixed:
+
+- **Email-parser blank-line bug**: `extractCheckInCheckOutDates`/`extractGuestCountFromBody` (`src/lib/airbnb-email.ts`) read the value line at a fixed offset right after the `Check-in Checkout`/`GUESTS` header, which returned null dates against real Nov/Dec 2026 confirmation emails that carry a blank line there. Both now scan forward past blank lines.
+- **Booking date / Listing accuracy**: a new `__payroll` sidecar inside `GuestStay.fieldProvenance`'s JSON (no migration) carries the real Airbnb "booked on" date (captured from a `new_reservation` email's own Date header, never overwritten once set) and the real listing title. `buildBookingDate`/`buildListing` (`src/lib/payroll/row-builder.ts`) prefer these over the original `firstSeenAt`/`Property.name`-only approximations.
+- **Admin-only payroll backfill route**: `POST /api/admin/reports/payroll/backfill` (`GET` for a read-only diagnostic) lets Cedric reconcile caretaker-sheet rows the live drafts are missing — dry-run/apply with a deterministic `planHash`, one transaction, one count-only `AdminLog` entry, same safety pattern as the now-removed TEMPORARY December 2026 backfill ([DEC-048](HIL_DECISIONS.md)).
+- **Missing direct-booking projection**: `fetchEligiblePayrollStays` (`src/lib/payroll-admin.ts`) now also projects (in memory only) a pending/confirmed HIL direct `Booking` with no `GuestStay` row at all, so payroll never silently drops one.
+
+### Material Changes
+- `src/lib/airbnb-email.ts`, `src/lib/airbnb-email-match.ts`, `src/lib/guest-stay.ts` (new `readPayrollProvenanceMeta`/`PayrollProvenanceMeta`, exported `splitGuestName`, new `"payroll_backfill"` provenance source).
+- `src/lib/payroll/row-builder.ts`, `src/lib/payroll-admin.ts`.
+- New: `src/lib/payroll/backfill.ts`, `src/app/api/admin/reports/payroll/backfill/route.ts`.
+- ~130 new tests across `src/lib/__tests__/` and `src/lib/payroll/__tests__/`; `npx tsc --noEmit`/lint clean; `vitest run` clean (the same 6 pre-existing `chat-service.test.ts` failures, unrelated, left as found).
+
+### References
+See [DEC-051](HIL_DECISIONS.md) for the full writeup.
+
+---
+
 ## 2027-01-01 — December 2026 SEO review: site items 11–16 (content/seo-dec-review-site-010127)
 
 Area: Website, SEO, Blog

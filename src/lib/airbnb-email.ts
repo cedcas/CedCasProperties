@@ -256,13 +256,28 @@ export function parseGuestCountLine(line: string): number | null {
   return adults + children;
 }
 
+/**
+ * Index of the next non-blank line at or after `fromIdx`, or `lines.length` if none remain.
+ * A real Airbnb body sometimes carries a blank line between a block header ("Check-in
+ * Checkout", "GUESTS") and its value line — the header/value pair is never actually adjacent
+ * by assumption alone, so every line-based extractor below scans forward over blank lines
+ * instead of reading `lines[idx + 1]` directly.
+ */
+function nextNonBlankLineIndex(lines: string[], fromIdx: number): number {
+  let i = fromIdx;
+  while (i < lines.length && lines[i] === "") i++;
+  return i;
+}
+
 /** Finds and parses the "GUESTS" block value out of a confirmation/reminder body. */
 export function extractGuestCountFromBody(body: string): number | null {
   const normalized = normalizeEmailText(body);
   const lines = normalized.split("\n").map((l) => l.trim());
   const idx = lines.findIndex((l) => /^GUESTS$/i.test(l));
-  if (idx === -1 || idx + 1 >= lines.length) return null;
-  return parseGuestCountLine(lines[idx + 1]);
+  if (idx === -1) return null;
+  const valueIdx = nextNonBlankLineIndex(lines, idx + 1);
+  if (valueIdx >= lines.length) return null;
+  return parseGuestCountLine(lines[valueIdx]);
 }
 
 // ── Date extraction ───────────────────────────────────────────────────────────
@@ -318,9 +333,12 @@ export function extractCheckInCheckOutDates(body: string, emailDate: Date): Extr
   const normalized = normalizeEmailText(body);
   const lines = normalized.split("\n").map((l) => l.trim());
   const idx = lines.findIndex((l) => /^check-?in\s+checkout$/i.test(l));
-  if (idx === -1 || idx + 1 >= lines.length) return { checkInDate: null, checkOutDate: null };
+  if (idx === -1) return { checkInDate: null, checkOutDate: null };
 
-  const dateLine = lines[idx + 1];
+  const valueIdx = nextNonBlankLineIndex(lines, idx + 1);
+  if (valueIdx >= lines.length) return { checkInDate: null, checkOutDate: null };
+
+  const dateLine = lines[valueIdx];
   const re = /([A-Za-z]{3,9})\s+(\d{1,2})(?:,\s*(\d{4}))?/g;
   const matches = [...dateLine.matchAll(re)];
   if (matches.length < 2) return { checkInDate: null, checkOutDate: null };

@@ -120,7 +120,7 @@ export function computeDataCompleteness(stay: GuestStayCompletenessFields): Data
 
 // ── Field provenance (§4, DEC-015 precedent) ────────────────────────────────
 
-export type ProvenanceSource = "hil_booking" | "airbnb_ical" | "airbnb_email" | "manual";
+export type ProvenanceSource = "hil_booking" | "airbnb_ical" | "airbnb_email" | "manual" | "payroll_backfill";
 
 export interface FieldProvenanceEntry {
   source: ProvenanceSource;
@@ -165,6 +165,31 @@ export function parseFieldProvenance(raw: string | null | undefined): FieldProve
 
 export function serializeFieldProvenance(map: FieldProvenanceMap): string {
   return JSON.stringify(map);
+}
+
+// ── Admin Reports — Payroll sidecar (DEC-050 follow-up, Jan 2027) ───────────
+//
+// `fieldProvenance` is stored as freeform JSON text; the typed `FieldProvenanceMap` round
+// trip never strips a key it doesn't declare, so a sidecar living alongside the typed
+// per-field entries survives intact — same convention as airbnb-email-match.ts's
+// `__airbnbEmail` sidecar. Payroll uses this to carry two facts GuestStay has no column for:
+// the real Airbnb "booked on" date (captured from a `new_reservation` confirmation email, or
+// entered by the payroll backfill route) and the Airbnb listing title (Owner's sheet / the
+// backfill route) — see src/lib/payroll/row-builder.ts and src/lib/payroll/backfill.ts.
+
+export interface PayrollProvenanceMeta {
+  /** `YYYY-MM-DD`, the Manila calendar date of the Airbnb "booked on" fact. */
+  bookedOn?: string;
+  /** The Airbnb listing title as captured by email sync or the payroll backfill route. */
+  listingTitle?: string;
+}
+
+/** Reads the `__payroll` sidecar out of a parsed provenance object — `raw` should be the
+ *  full parsed JSON (e.g. `parseFieldProvenance(...)`, which does not strip unknown keys at
+ *  runtime even though its declared return type doesn't name this one). Never throws. */
+export function readPayrollProvenanceMeta(raw: Record<string, unknown>): PayrollProvenanceMeta {
+  const meta = raw.__payroll;
+  return meta && typeof meta === "object" ? (meta as PayrollProvenanceMeta) : {};
 }
 
 // ── Booking status → reservationStatus mapping ──────────────────────────────
@@ -227,7 +252,7 @@ export interface GuestStayWritePayload {
 }
 
 /** Splits "Jane Doe" into { first: "Jane", last: "Doe" }; a single word has no last name. */
-function splitGuestName(guestName: string): { first: string | null; last: string | null } {
+export function splitGuestName(guestName: string): { first: string | null; last: string | null } {
   const trimmed = guestName.trim().replace(/\s+/g, " ");
   if (!trimmed) return { first: null, last: null };
   const parts = trimmed.split(" ");
