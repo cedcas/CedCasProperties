@@ -1,6 +1,15 @@
 # Haven in Lipa — Blog Technical Specification
 
-> **Last updated:** 2026-12-26 (Stay Match v1.0.4 artifact built — nightly prices removed from
+> **Last updated:** 2027-01-01 (December SEO review, site items 12/13/15 — `hil-seo` v1.1.13
+artifact built: `includes/article-cta.php`'s CTA medium changes `cta` → `referral`; a new
+`includes/properties-redirect.php` 301s `blog.haveninlipa.com/properties/*` to the same path on
+`haveninlipa.com`; `includes/image-alt.php` now also runs on the blog homepage — see "`hil-seo`
+1.1.13" below, artifact in `content/seo/runs/010127/`, pending Owner upload. Live-`curl`-confirmed
+the blog's `gtag` snippet still carries no `linker` config, so the DEC-041 cross-domain linker
+remains one-sided — see "December follow-up" under GA4 cross-domain attribution below.
+Re-confirmed `utm_source=launcher`/`utm_source=greeting` are still not generated anywhere in this
+repo (see [HIL_SEO_SPECIFICATION.md](HIL_SEO_SPECIFICATION.md) §14 for the full reasoning).) Prior:
+2026-12-26 (Stay Match v1.0.4 artifact built — nightly prices removed from
 all tiers per Owner decision; see "Stay Match" below; artifact in `content/seo/runs/122626/`,
 pending Owner upload.) Prior: 2026-12-01 (`hil-seo` 1.1.12 artifact built, Cedric pre-approved same day — new `includes/image-alt.php` module fills in missing/empty `<img alt>` on singular published posts; see "`hil-seo` 1.1.12" below; artifact in `content/seo/runs/120126/`, stacked on the still-unuploaded 1.1.11, pending Owner upload in order. Also this session: confirmed the wedding-guest post's 90-character title is the existing 1.1.6 `hil_seo_fit_title()` rule working as designed (`SEO-DEC-031` already predicted this — "post titles still over 60 characters on their own are an editorial follow-up") rather than a defect; 3 title candidates in the 1.1.12 Deploy Note. Investigated the blog's 25 November GA4 sessions landing with `(not set)` as the landing page — the blog's `gtag('config', …)` call is a plain theme-head snippet (confirmed below under GA4/Site Kit), outside this repo, so no code fix exists here; needs a live DebugView/GA4 Explore check, flagged for the Owner. **No `php` CLI was available this session** — `php -l` and the new `tests/test-image-alt.php` were hand-traced, not executed, same limitation as 1.1.11.) Prior: 2026-11-30 (`hil-seo` 1.1.11 artifact built, Owner-approved same day (Cedric) — new `includes/article-cta.php` module injects a sitewide "Check availability" call to action after the intro paragraph and again at the end of every published blog article, linking to `https://haveninlipa.com/properties?utm_source=blog&utm_medium=cta&utm_campaign=article`; see "`hil-seo` 1.1.11" below; artifact in `content/seo/runs/113026/`, pending Owner upload. **`hil-seo` 1.1.10 is confirmed live** on `blog.haveninlipa.com` as of this session (Organization `sameAs` includes YouTube and the corrected TikTok URL; YouTube icons sit next to TikTok; the theme's Airbnb anchors rewrite to `https://haveninlipa.com/properties`) — this upload goes 1.1.10 → 1.1.11, not from 1.1.8. Prior: 2026-10-22 (`hil-seo` 1.1.10 artifact built, [DEC-030](HIL_DECISIONS.md) — `includes/social-links.php` now also repoints the theme's broken Airbnb anchor (`https://airbnb.com/h/haveninlipa`, confirmed to redirect to Airbnb's generic `/s/homes` search page) to `https://haveninlipa.com/properties`, same scheme/`www`-tolerant rewrite pattern as the existing Instagram/TikTok/Facebook corrections; see "`hil-seo` 1.1.7 / 1.1.8 / 1.1.9 / 1.1.10" below. The live site was still on 1.1.8 at the time — 1.1.9 was built but never uploaded, so 1.1.10 carried 1.1.9's changes forward and that upload went straight from 1.1.8 to 1.1.10; both are now live, per the 2026-11-30 confirmation above). Prior: 2026-10-16 (`hil-seo` 1.1.9 artifact built — Organization schema `sameAs` gains YouTube and corrects the TikTok handle; new `includes/social-links.php` module fixes the theme's hardcoded Facebook/Instagram/TikTok hrefs and adds a YouTube icon — see "`hil-seo` 1.1.7 / 1.1.8 / 1.1.9 / 1.1.10" below; artifact pending Owner upload). Prior: 2026-10-04, latest (Stay Match enrolled on the 12 high-traffic posts). Earlier 2026-10-04, later (Stay Match v1.0.2 confirmed live; coverage finding — the block is absent from the high-traffic posts). Earlier 2026-10-04 (`hil-seo` 1.1.7 blog-homepage description setting, live; 1.1.8 Facebook `sameAs` artifact, pending upload — see the `hil-seo` notes under Front-end performance and title length). Prior: 2026-09-30 (added [Front-end performance and title length](#front-end-performance-and-title-length-2026-09-30): `hil-seo` 1.1.6 title rule, HIL Performance plugin 1.0.2, LiteSpeed/EWWW settings; blog post PageSpeed mobile 65 → 89). Prior: 2026-09-27 evening (Stay Match: `stay_match_click` finding and the v1.0.2 artifact pending WordPress deploy). Earlier 2026-09-27: (Yoast-era wording marked superseded — `hil-seo` v1.1.5 is the sole SEO output since 2026-09-19; added [Publishing workflow — Owner-approved batches](#publishing-workflow--owner-approved-batches-seo-dec-029-2026-09-27)). Prior: 2026-08-26
 >
@@ -201,6 +210,33 @@ Current status of both open items (who's doing what next) is tracked in [HIL_PRO
   consent-management plugin's effect on the first hit of a session, are the two most likely
   candidates given the theme head is a static snippet, not a dynamic per-page one).
 
+### December follow-up (2027-01-01, December SEO review, site item 12)
+
+Live-`curl`-fetched `https://blog.haveninlipa.com/` on 2027-01-01 and read the rendered
+`<head>` directly: the blog's `gtag` call is exactly
+`gtag('config', 'G-2SV2PXYB7T');` — still **zero** `linker` configuration, confirming the
+November finding above was never addressed from the blog side. The main site's own half
+(merged Dec 1, [DEC-041](HIL_DECISIONS.md)) only decorates the main site's *own* outbound
+links to the blog domain and accepts an incoming `_gl` param — it cannot make the blog
+decorate *its* links back to the main site, and cross-domain linking needs both domains to
+list each other to work reliably in both directions (Google's own guidance). This is the
+most likely explanation for a December finding that's new this month: **zero sessions
+landing on any `blog.haveninlipa.com` page recorded a `booking_confirmed` or
+`check_availability` event**, despite the blog bringing most organic traffic — without the
+blog's half of the linker, a blog→main click starts a brand-new GA4 client/session on the
+main site, so any later conversion is credited to that new session's own (main-site)
+landing page, never back to the blog article the reader actually started on.
+
+**Needs Cedric, no code fix available in this repo:** add the matching `linker` config to
+the blog's theme-head `gtag('config', …)` call (same shape as the main site's
+`buildGtagConfig()` — see Website spec → GA4 Analytics Events → Cross-domain linker), or
+use GA4 Admin → Data Streams → the blog's stream → "Configure your domains," which needs
+no code change on either side.
+
+The `(not set)` landing-page count fell from 25 (November) to 13 (December) with no code
+change on either site this period — still unexplained, still needs a live GA4
+DebugView/Explore session; carried forward unchanged from the November finding above.
+
 ---
 
 ## Blog content audit — 2026-08-15
@@ -291,6 +327,54 @@ post) render with no `alt` attribute at all.
 - Source and rollback: `content/seo/runs/120126/hil-seo-v1.1.12.zip`. Roll back with the
   1.1.11 zip in `runs/113026/` (itself still unuploaded — see below). Deploy note:
   `content/seo/runs/120126/HIL_SEO_v1.1.12_Deploy_Note.md`.
+
+### `hil-seo` 1.1.13: CTA medium tag, `/properties/*` redirect, homepage image `alt` (artifact built 2027-01-01, pending Owner upload, stacked on 1.1.12)
+
+December 2026 SEO review, site items 13 and 15. Three independent changes, each gated by
+its own filter, none touching the Yoast-cutover flags:
+
+- **Changed, `includes/article-cta.php`:** the sitewide "Check availability" CTA's link
+  changes from `…?utm_source=blog&utm_medium=cta&utm_campaign=article` to
+  `…utm_medium=referral…` — only the medium changes. `cta` is not a medium GA4's default
+  channel grouping recognizes, so all 3 December sessions through this link reported
+  "Unassigned"; `referral` is GA4's own reserved medium for the "Referral" channel and
+  accurately describes a cross-site click from the blog. **This is forward-only**:
+  sessions GA4 already recorded under `blog/cta` keep reporting "Unassigned" in historical
+  data — only sessions from pages served after this upload pick up the new value.
+- **Added, `includes/properties-redirect.php`:** 301s `blog.haveninlipa.com/properties`
+  and anything beneath it (confirmed 404ing via `curl` on 2027-01-01, e.g.
+  `/properties/cozy-1-bedroom` — the same path one December GA4 organic session landed on)
+  to the same path on `https://haveninlipa.com`, query string preserved. Fires only once
+  WordPress has already resolved the request as a 404 (`is_404()` in `template_redirect`),
+  so a real future `/properties`-prefixed blog post/page is never shadowed. **Gotcha this
+  module has to work around:** `wp_safe_redirect()` only follows a `Location` whose host is
+  either the current site's own or explicitly listed in the `allowed_redirect_hosts`
+  filter — without adding `haveninlipa.com` to that filter (which this module does), the
+  redirect would silently collapse to the blog's own home URL instead of the main site.
+  Gated by `hil_seo_properties_redirect` (default **on**). Not a Redirection-plugin rule —
+  those are WordPress admin state, not code this repo can version or review, same reasoning
+  already applied to `includes/social-links.php`'s theme-anchor corrections.
+- **Changed, `includes/image-alt.php`:** now also runs on the blog homepage (`is_home()`),
+  fixing the December review's finding that the homepage's top "featured" image (the large,
+  `loading="eager"` one at the top of the post grid — confirmed via `curl`, `alt=""`, no
+  `wp-image-<ID>` class so it skips the attachment-meta lookup) renders with an empty `alt`.
+  There is no single `get_queried_object()` on the homepage, so the existing title-fallback
+  step (priority 2 of 3) never applies there — every homepage image resolves via its own
+  attachment `alt` text or, failing that, a cleaned-up filename, a strict subset of this
+  module's existing, already-reviewed singular-post behavior. Singular-post output is
+  byte-for-byte unchanged. **Assumption to re-check if it ever changes:** this assumes the
+  blog's `show_on_front` setting stays `posts` (WordPress's default "Your latest posts"
+  front page, confirmed as this site's configuration) — a static front page would make
+  `is_home()` no longer mean the homepage, silently dropping this module's homepage
+  coverage.
+- **PHP could not be verified this session** — same limitation as every prior `hil-seo`
+  session; `php -l` and the three test files in `content/seo/runs/010127/tests/`
+  (`test-article-cta.php`'s one changed assertion, `test-image-alt.php`'s new homepage
+  section, and the new `test-properties-redirect.php`) were hand-traced, not executed.
+- Source and rollback: `content/seo/runs/010127/hil-seo-v1.1.13.zip`. Roll back with the
+  last version actually confirmed live (1.1.10 is the last *confirmed*-live version as of
+  this entry — see the "Last updated" stamp for later confirmations). Deploy note:
+  `content/seo/runs/010127/HIL_SEO_v1.1.13_Deploy_Note.md`.
 
 ### `hil-seo` 1.1.11: sitewide "Check availability" article CTA (artifact built 2026-11-30, pending Owner upload)
 Owner-approved 2026-11-30 (Cedric): add a clear, sitewide "Check availability" call to action to every blog article — after the intro and at the end — linking to direct booking.

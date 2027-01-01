@@ -19,7 +19,8 @@ export type PermissionModule =
   | "promoCodes"
   | "logs"
   | "userManagement"
-  | "guestStays";
+  | "guestStays"
+  | "reports";
 
 export interface AdminActor {
   id: number;
