@@ -784,8 +784,10 @@ emails. Implemented substantially as recommended above, with these choices recor
   privacy-policy change was needed.
 - The cron (`GET /api/cron/sync-airbnb-emails`) is **not scheduled by this PR** — not added
   to `vercel.json`'s `crons` or a GitHub Actions workflow. Enabling a schedule is a later
-  Owner decision. **Update (2026-12-26):** the Owner made that decision — it is now
-  scheduled in `vercel.json` at `*/15 * * * *` (`chore/schedule-airbnb-email-sync-cron`).
+  Owner decision. **Update (2026-12-26):** the Owner made that decision — it was scheduled
+  in `vercel.json` at `*/15 * * * *` (`chore/schedule-airbnb-email-sync-cron`). **Update
+  (2027-01-01, [DEC-054](../HIL_DECISIONS.md)):** the Owner changed the schedule to once
+  daily at 6:00 AM Philippines time (`0 22 * * *` UTC).
 
 **Review-fix pass (same day, before merge) — see DEC-049's addendum for the full list.** The
 "aggregates across every `Authentication-Results` header" bullet above is superseded: only
