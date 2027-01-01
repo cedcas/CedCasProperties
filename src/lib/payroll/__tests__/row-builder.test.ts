@@ -3,6 +3,7 @@ import {
   buildBookingDate,
   buildConfirmationCode,
   buildGuestName,
+  buildListing,
   buildPayrollRowsByRun,
   buildPayrollRowsForRun,
   isEligibleForPayroll,
@@ -16,12 +17,14 @@ function hilStay(overrides: Partial<PayrollSourceStay> = {}): PayrollSourceStay 
   return {
     id: 1,
     createdAt: utc("2027-01-01T00:00:00Z"),
+    sourceChannel: "hil",
     checkInDate: utc("2027-01-05T00:00:00Z"),
     checkOutDate: utc("2027-01-08T00:00:00Z"),
     guestFirstName: "Guest",
     guestLastName: "A",
     externalReservationCode: null,
-    property: { name: "Cozy 1BR Haven | Solar Power•Netflix•Wi-Fi•5 Pax" },
+    fieldProvenance: null,
+    property: { name: "Cozy 1BR Haven | Solar Power•Netflix•Wi-Fi•5 Pax", slug: "cozy-1-bedroom" },
     booking: { id: 144, guestName: "Guest A", createdAt: utc("2026-12-20T03:00:00Z") },
     externalCalendarEvent: null,
     ...overrides,
@@ -32,12 +35,14 @@ function airbnbStay(overrides: Partial<PayrollSourceStay> = {}): PayrollSourceSt
   return {
     id: 2,
     createdAt: utc("2027-01-01T00:00:00Z"),
+    sourceChannel: "airbnb",
     checkInDate: utc("2027-01-05T00:00:00Z"),
     checkOutDate: utc("2027-01-08T00:00:00Z"),
     guestFirstName: null,
     guestLastName: null,
     externalReservationCode: "HM00000001",
-    property: { name: "Mickey in Lipa | Family Staycation | Sleeps 7" },
+    fieldProvenance: null,
+    property: { name: "Mickey in Lipa | Family Staycation | Sleeps 7", slug: "mickey-in-lipa--family-staycation--sleeps-7" },
     booking: null,
     externalCalendarEvent: { firstSeenAt: utc("2026-12-18T09:00:00Z") },
     ...overrides,
@@ -72,6 +77,63 @@ describe("buildBookingDate", () => {
   it("manual stay with neither relation: falls back to GuestStay.createdAt", () => {
     const stay = airbnbStay({ externalCalendarEvent: null, createdAt: utc("2026-11-01T00:00:00Z") });
     expect(buildBookingDate(stay)).toEqual(utc("2026-11-01T00:00:00Z"));
+  });
+
+  it("Airbnb: the __payroll.bookedOn provenance sidecar takes priority over firstSeenAt (DEC-050 follow-up)", () => {
+    const stay = airbnbStay({
+      fieldProvenance: JSON.stringify({ __payroll: { bookedOn: "2026-12-06" } }),
+    });
+    expect(buildBookingDate(stay)).toEqual(utc("2026-12-06T00:00:00Z"));
+  });
+
+  it("a HIL stay always keeps Booking.createdAt even if a __payroll sidecar were somehow present", () => {
+    const stay = hilStay({
+      fieldProvenance: JSON.stringify({ __payroll: { bookedOn: "2026-12-06" } }),
+    });
+    expect(buildBookingDate(stay)).toEqual(stay.booking!.createdAt);
+  });
+});
+
+describe("buildListing", () => {
+  it("a HIL direct stay always keeps Property.name, regardless of channel-like fields", () => {
+    const stay = hilStay({ property: { name: "Cozy 1BR Haven", slug: "cozy-1-bedroom" } });
+    expect(buildListing(stay)).toBe("Cozy 1BR Haven");
+  });
+
+  it("an Airbnb stay with no listingTitle sidecar falls back to the per-slug Airbnb title map", () => {
+    const stay = airbnbStay({ property: { name: "Internal Unit Name", slug: "spacious-2-bedroom" } });
+    expect(buildListing(stay)).toBe("Spacious 2BR Getaway | Netflix•Wi-Fi•9Pax•Parking");
+  });
+
+  it("an Airbnb stay on an unmapped slug falls back to Property.name", () => {
+    const stay = airbnbStay({ property: { name: "Some Future Listing", slug: "some-future-listing" } });
+    expect(buildListing(stay)).toBe("Some Future Listing");
+  });
+
+  it("the __payroll.listingTitle sidecar beats the per-slug title map", () => {
+    const stay = airbnbStay({
+      property: { name: "Internal Unit Name", slug: "spacious-2-bedroom" },
+      fieldProvenance: JSON.stringify({ __payroll: { listingTitle: "Owner's Exact Sheet Title" } }),
+    });
+    expect(buildListing(stay)).toBe("Owner's Exact Sheet Title");
+  });
+
+  it("a manual stay with an externalReservationCode and no booking is treated as Airbnb-channel", () => {
+    const stay = airbnbStay({
+      sourceChannel: "manual",
+      externalReservationCode: "HM00000002",
+      property: { name: "Internal Unit Name", slug: "cozy-1-bedroom" },
+    });
+    expect(buildListing(stay)).toBe("Cozy 1BR Haven | Solar Power•Netflix•Wi-Fi•5 Pax");
+  });
+
+  it("a manual stay with no externalReservationCode is not Airbnb-channel — keeps Property.name", () => {
+    const stay = airbnbStay({
+      sourceChannel: "manual",
+      externalReservationCode: null,
+      property: { name: "Internal Unit Name", slug: "cozy-1-bedroom" },
+    });
+    expect(buildListing(stay)).toBe("Internal Unit Name");
   });
 });
 
@@ -151,8 +213,8 @@ describe("buildPayrollRowsByRun / buildPayrollRowsForRun", () => {
   });
 
   it("sorts rows within a run by start date, then listing, then guest, deterministically", () => {
-    const stayLate = hilStay({ id: 1, checkInDate: utc("2027-01-10T00:00:00Z"), checkOutDate: utc("2027-01-12T00:00:00Z"), property: { name: "Z Listing" } });
-    const stayEarly = hilStay({ id: 2, checkInDate: utc("2027-01-02T00:00:00Z"), checkOutDate: utc("2027-01-04T00:00:00Z"), property: { name: "A Listing" } });
+    const stayLate = hilStay({ id: 1, checkInDate: utc("2027-01-10T00:00:00Z"), checkOutDate: utc("2027-01-12T00:00:00Z"), property: { name: "Z Listing", slug: "cozy-1-bedroom" } });
+    const stayEarly = hilStay({ id: 2, checkInDate: utc("2027-01-02T00:00:00Z"), checkOutDate: utc("2027-01-04T00:00:00Z"), property: { name: "A Listing", slug: "cozy-1-bedroom" } });
     const rows = buildPayrollRowsForRun([stayLate, stayEarly], "2027-01-H1");
     expect(rows.map((r) => r.guestStayId)).toEqual([2, 1]);
   });

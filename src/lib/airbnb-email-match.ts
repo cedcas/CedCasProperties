@@ -10,13 +10,15 @@
  * availability.ts, booking-amendment.ts's eligibility logic, or external-calendar-sync.ts.
  */
 
-import { toUtcMidnight } from "@/lib/dates";
+import { toUtcMidnight, manilaTodayKey } from "@/lib/dates";
 import {
   computeDataCompleteness,
   parseFieldProvenance,
+  readPayrollProvenanceMeta,
   serializeFieldProvenance,
   type DataCompleteness,
   type FieldProvenanceMap,
+  type PayrollProvenanceMeta,
   type ProvenanceField,
 } from "@/lib/guest-stay";
 import type { AirbnbEmailClassification, AirbnbEmailExtractedFields } from "@/lib/airbnb-email";
@@ -247,6 +249,14 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
       provenance.externalReservationCode = { source: "airbnb_email", verified: false };
     }
 
+    // Admin Reports — Payroll (DEC-050 follow-up): only a `new_reservation` confirmation
+    // email counts as the real Airbnb "booked on" fact — a reminder creating this row (no
+    // confirmation was ever seen) has nothing trustworthy to record here.
+    const payrollMeta: PayrollProvenanceMeta = {};
+    if (classification === "new_reservation") {
+      payrollMeta.bookedOn = manilaTodayKey(input.emailMessageDate);
+    }
+
     return {
       action: "create",
       payload: {
@@ -271,6 +281,7 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
         fieldProvenance: JSON.stringify({
           ...provenance,
           __airbnbEmail: { lastMessageDate: input.emailMessageDate.toISOString() },
+          ...(Object.keys(payrollMeta).length > 0 ? { __payroll: payrollMeta } : {}),
         }),
         lastSyncedFromSourceAt: input.now,
       },
@@ -377,12 +388,19 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
     nextNeedsReviewReason = `${VERIFIED_FIELD_CONFLICT_REASON}: ${conflictFields.join(", ")}`;
   }
 
+  // Admin Reports — Payroll (DEC-050 follow-up): a `new_reservation` confirmation email sets
+  // the "booked on" fact the first time one is seen for this stay — never overwritten by a
+  // later reminder/modification email, and never overwritten once set.
+  const existingPayrollMeta = readPayrollProvenanceMeta(rawProvenance);
+  const bookedOnChanged = classification === "new_reservation" && existingPayrollMeta.bookedOn === undefined;
+
   const nothingChanged =
     !contactChanged &&
     nextCode === undefined &&
     !applyDates &&
     nextReservationStatus === undefined &&
-    nextNeedsReviewReason === undefined;
+    nextNeedsReviewReason === undefined &&
+    !bookedOnChanged;
 
   if (nothingChanged) return { action: "none", guestStayId: candidate.id };
 
@@ -390,6 +408,9 @@ export function planAirbnbEmailGuestStayAction(input: AirbnbEmailPlanInput): Air
     ...rawProvenance,
     ...provenance,
     __airbnbEmail: { lastMessageDate: input.emailMessageDate.toISOString() },
+    ...(bookedOnChanged
+      ? { __payroll: { ...existingPayrollMeta, bookedOn: manilaTodayKey(input.emailMessageDate) } }
+      : {}),
   };
 
   const effectiveFirstName = (nextContact.guestFirstName as string | undefined) ?? candidate.guestFirstName;
