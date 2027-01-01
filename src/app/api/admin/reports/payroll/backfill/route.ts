@@ -3,7 +3,7 @@ import { checkPermission, permissionDenied } from "@/lib/admin-permissions";
 import { getIpFromRequest, logAction } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import type { BookingForGuestStay } from "@/lib/guest-stay";
-import { normalizeGuestNamePair } from "@/lib/guest-name";
+import { isBlankGuestName, normalizeGuestNamePair } from "@/lib/guest-name";
 import {
   PAYROLL_BACKFILL_CONFIRM,
   PayrollBackfillValidationError,
@@ -207,7 +207,7 @@ export async function GET() {
   let emptyNameCount = 0;
   let unnormalizedNameCount = 0;
   for (const row of nameCandidates) {
-    if (row.guestFirstName === null && row.guestLastName === null) {
+    if (isBlankGuestName(row.guestFirstName) && isBlankGuestName(row.guestLastName)) {
       emptyNameCount++;
       continue;
     }

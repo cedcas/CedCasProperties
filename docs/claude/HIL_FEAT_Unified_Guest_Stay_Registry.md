@@ -818,6 +818,35 @@ Payroll report — see `docs/claude/HIL_FEAT_Admin_Payroll_Report.md` §2/§9/§
 same "unknown sidecar key survives a provenance re-serialize" mechanism as `__airbnbEmail`
 above; this registry's own sync/admin/email-match logic does not read it.
 
+**Automatic guest-name/guest-count backfill on the same cron (DEC-053, Jan 2027).** The Owner
+found an upcoming Airbnb stay with no guest name at all — its confirmation email arrived
+before the 30-day lookback this cron has always used, so the regular poll will never revisit
+it, and the Owner's requirement was that the fix run with no further console script.
+`GET /api/cron/sync-airbnb-emails` now also runs `runAirbnbNameBackfillPass()`
+(`src/lib/airbnb-email-sync.ts`) immediately after its regular poll, in its own try/catch
+with its own time budget (`NAME_BACKFILL_DEADLINE_MS`, 55s from request start) so a failure
+in either pass can never affect the other's result and neither can blow through the 60s
+`maxDuration`. Pure selection/matching rules live in a new `src/lib/airbnb-name-backfill.ts`:
+selects every non-merged, non-cancelled, name-less Airbnb row with a reservation code
+(every upcoming/current stay uncapped, plus up to a 25-row budget of stays that ended in the
+last 14 days), then tries a cheap DB-only shortcut (a `ProcessedAirbnbEmail.rawExtract` scan
+for an already-recorded trusted email carrying the same code) before falling back to a new
+`searchAirbnbReservationEmailsByCodes()` (`src/lib/airbnb-email-imap.ts`) — one read-only
+connection for the whole batch, one `SEARCH BODY <code>` per remaining candidate, explicitly
+WITHOUT the regular poll's `since` filter and WITHOUT consulting `ProcessedAirbnbEmail`'s
+dedupe (an already-processed Message-ID must never block this targeted, code-specific
+re-read). A found message is used only when its own extracted code EXACTLY matches the
+candidate's stored code (no date-fallback — every candidate here already has a code, so a
+date match would only risk landing an unrelated reservation's name on the row) and only after
+the same sender-authenticity check (`evaluateAirbnbEmailAuthenticity`) as the regular sync.
+Deliberately narrower than the regular email-sync write path: fills ONLY a blank name pair
+and, incidentally from the same matched email, a blank `guestCount` — never creates or
+cancels a stay, never touches dates or `reservationStatus`, never overwrites a non-blank
+value, and never writes to `ProcessedAirbnbEmail` (keeping this pass one-way and disjoint
+from the regular pipeline's own dedupe state). See DEC-053 for the full decision record,
+including the write-ordering bug this same session found and fixed in the payroll backfill
+(DEC-052)'s normalize pass.
+
 ---
 
 ## 9. Security and privacy requirements

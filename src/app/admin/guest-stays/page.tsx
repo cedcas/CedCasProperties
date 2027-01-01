@@ -4,7 +4,14 @@ import { checkPermission } from "@/lib/admin-permissions";
 import { todayInManila, formatStayDate } from "@/lib/dates";
 import { getHouseForSlug, HOUSE_CODES, type HouseCode } from "@/lib/property-house-hours";
 import { computeOccupancyStatus } from "@/lib/guest-stay";
-import { GUEST_STAY_VIEWS, filterGuestStays, type GuestStayFilterRow, type GuestStayView } from "@/lib/guest-stay-admin";
+import {
+  GUEST_STAY_VIEWS,
+  GUEST_STAYS_PAGE_SIZE,
+  filterGuestStays,
+  resolveGuestStaysPage,
+  type GuestStayFilterRow,
+  type GuestStayView,
+} from "@/lib/guest-stay-admin";
 
 export const dynamic = "force-dynamic";
 
@@ -62,8 +69,7 @@ export default async function GuestStaysPage({ searchParams }: { searchParams: P
   const reservationStatus = params.reservationStatus || undefined;
   const dateFrom = params.dateFrom ? new Date(params.dateFrom) : undefined;
   const dateTo = params.dateTo ? new Date(params.dateTo) : undefined;
-  const page = Math.max(1, Number(params.page) || 1);
-  const PAGE_SIZE = 50;
+  const PAGE_SIZE = GUEST_STAYS_PAGE_SIZE;
 
   const rows = await prisma.guestStay.findMany({
     include: { property: { select: { slug: true, name: true } } },
@@ -88,7 +94,11 @@ export default async function GuestStaysPage({ searchParams }: { searchParams: P
   const filters = { view, house, channel, reservationStatus, dateFrom, dateTo };
   const matched = filterGuestStays(combined, filters, today);
   const total = matched.length;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = resolveGuestStaysPage(params.page, total, PAGE_SIZE);
   const pageRows = matched.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(page * PAGE_SIZE, total);
 
   const counts: Record<GuestStayView, number> = Object.fromEntries(
     GUEST_STAY_VIEWS.map((v) => [v, filterGuestStays(combined, { ...filters, view: v }, today).length])
@@ -96,6 +106,15 @@ export default async function GuestStaysPage({ searchParams }: { searchParams: P
 
   const qs = (overrides: Partial<SearchParams>) => {
     const next = { ...params, ...overrides, page: undefined };
+    const sp = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as [string, string][]);
+    return `/admin/guest-stays${sp.toString() ? `?${sp.toString()}` : ""}`;
+  };
+
+  /** Preserves the current view/filters, overriding only `page` — unlike `qs` above, which
+   *  always drops `page` (the right behavior when a filter itself changes, resetting to
+   *  page 1). */
+  const pageHref = (targetPage: number) => {
+    const next = { ...params, page: targetPage > 1 ? String(targetPage) : undefined };
     const sp = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as [string, string][]);
     return `/admin/guest-stays${sp.toString() ? `?${sp.toString()}` : ""}`;
   };
@@ -219,6 +238,30 @@ export default async function GuestStaysPage({ searchParams }: { searchParams: P
           </div>
         )}
       </div>
+
+      {total > 0 && (
+        <div className="flex items-center justify-between mt-4 text-[12.5px] text-charcoal/60">
+          <span>
+            Showing {rangeStart}–{rangeEnd} of {total} · Page {page} of {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            {page > 1 ? (
+              <Link href={pageHref(page - 1)} className="px-3 py-1.5 rounded-[7px] border border-black/[.1] text-charcoal/70 hover:bg-black/[.03] transition-colors">
+                Previous
+              </Link>
+            ) : (
+              <span className="px-3 py-1.5 rounded-[7px] border border-black/[.1] text-charcoal/30 cursor-not-allowed">Previous</span>
+            )}
+            {page < totalPages ? (
+              <Link href={pageHref(page + 1)} className="px-3 py-1.5 rounded-[7px] border border-black/[.1] text-charcoal/70 hover:bg-black/[.03] transition-colors">
+                Next
+              </Link>
+            ) : (
+              <span className="px-3 py-1.5 rounded-[7px] border border-black/[.1] text-charcoal/30 cursor-not-allowed">Next</span>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
