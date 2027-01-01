@@ -5,9 +5,12 @@ import { socialMetadata } from "@/lib/seo-metadata";
 import AmbassadorForm from "@/components/ambassador/AmbassadorForm";
 import { REWARD_TIERS, HOW_TO_JOIN, WHY_JOIN } from "@/lib/ambassador";
 
-const PAGE_TITLE = "Become a Haven in Lipa Ambassador — Share Lipa, Earn Rewards";
+// Kept <=60/<=155 chars as rendered (title + the root layout's " | Haven in
+// Lipa" template suffix) per the 2026-12 SEO review — both were over budget
+// (76 and 175 chars respectively).
+const PAGE_TITLE = "Become a Lipa Ambassador, Earn Rewards";
 const PAGE_DESCRIPTION =
-  "Join the Haven in Lipa Ambassador Program. Share your exclusive promo code, give your audience 5% off direct bookings, and earn ₱200–₱500 cash rewards on every completed stay.";
+  "Join the Haven in Lipa Ambassador Program. Share your promo code and earn cash rewards on every completed stay.";
 
 export const metadata: Metadata = {
   title: PAGE_TITLE,
