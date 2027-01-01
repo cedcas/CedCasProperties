@@ -4,6 +4,30 @@
 
 ---
 
+## 2027-01-01 — GuestStay guest-name normalizer + payroll backfill name fixes (DEC-052)
+
+Area: Website/Application (UGSR registry, admin reporting)
+
+Status: Built and tested on `fix/gueststay-names-010127` (from `origin/dev` at `1005aa8`), committed locally, not pushed, no PR.
+
+### Outcome
+The Owner asked to fix an upcoming Airbnb stay with no guest name at all, and to normalize all stored guest names to proper casing — two concrete real-data defects found: `"NiÑA Maranan"` (wrong casing) and `"Jesh (She/Her)"` (a pronoun suffix wrapped in invisible U+2068/U+2069 bidi-isolate characters). Fixed:
+
+- **A new shared normalizer**, `src/lib/guest-name.ts` (`normalizeGuestName`, `normalizeGuestNamePair`, and `splitGuestName` moved here from `guest-stay.ts` and re-exported unchanged for backward compatibility) — strips invisible/bidi control characters and collapses whitespace, removes a trailing slash-separated pronoun parenthetical, then proper-cases every word: Unicode-aware casing, hyphen/apostrophe-aware, Filipino particles (`De`, `Dela`, `Del`, `Delos`, `Sta.`, `Sto.`) always capitalized, connectors (`et`, `and`, `y`) lowercased mid-name, a single initial's case/period preserved. Idempotent by construction.
+- **Applied on every write path that stores a GuestStay name**: the HIL booking sync (`planGuestStayFromBooking`), the Airbnb email name extractor (`splitName`), the admin edit/create forms (`guest-stay-admin.ts`), and the payroll backfill's `guestName` input. The Airbnb iCal sync path never writes a name (iCal carries no guest identity), so it needed no change; `Booking.guestName` itself is left untouched.
+- **Payroll backfill route extended** (`POST /api/admin/reports/payroll/backfill`, same dry-run/apply/`planHash`/confirm-string contract): a new `normalizeGuestNames` option (default `true`) adds a universal normalize pass over every non-merged GuestStay row (any channel/status), an empty-name/guest-count fill on a matched Airbnb row from the payload, and a reported-never-written `airbnbNameMismatch` list when an existing non-empty name disagrees with the payload. Every planned name write is bound into the `planHash`. `GET`'s diagnostic gained `emptyNameCount`/`unnormalizedNameCount`.
+
+### Material Changes
+- New: `src/lib/guest-name.ts`, `src/lib/__tests__/guest-name.test.ts`.
+- `src/lib/guest-stay.ts` (re-exports `splitGuestName`, normalizes in `planGuestStayFromBooking`), `src/lib/airbnb-email.ts` (`splitName`), `src/lib/guest-stay-admin.ts` (`planAdminGuestDetailsUpdate`, `planManualGuestStayCreate`).
+- `src/lib/payroll/backfill.ts` (new `planGuestNameNormalization`, name-fill/mismatch logic in the Airbnb match builder, `normalizeGuestNames` request field), `src/app/api/admin/reports/payroll/backfill/route.ts`.
+- 96 new tests across `src/lib/__tests__/guest-name.test.ts`, `src/lib/__tests__/airbnb-email.test.ts` (2 updated for normalized output), `src/lib/payroll/__tests__/backfill.test.ts`, `src/lib/__tests__/payroll-backfill-route.test.ts`; `npx tsc --noEmit`/lint clean; `vitest run` clean (7638 tests, 126 new; the same 6 pre-existing `chat-service.test.ts` failures, unrelated, left as found). No migration.
+
+### References
+See [DEC-052](HIL_DECISIONS.md) for the full writeup.
+
+---
+
 ## 2027-01-01 — Admin Reports: Payroll gap fixes (DEC-051)
 
 Area: Website/Application (admin reporting, UGSR Airbnb email enrichment)

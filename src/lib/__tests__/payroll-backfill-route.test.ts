@@ -96,6 +96,21 @@ describe("GET — diagnostic", () => {
     expect(db.guestStay.create).not.toHaveBeenCalled();
     expect(db.guestStay.update).not.toHaveBeenCalled();
   });
+
+  it("reports emptyNameCount and unnormalizedNameCount (DEC-052)", async () => {
+    db.guestStay.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+      if (where.sourceChannel === "airbnb") return [];
+      return [
+        { id: 1, guestFirstName: null, guestLastName: null },
+        { id: 2, guestFirstName: "NiÑA", guestLastName: "Maranan" },
+        { id: 3, guestFirstName: "Jerwin", guestLastName: "Jacoba" },
+      ];
+    });
+    const res = await GET();
+    const body = await res.json();
+    expect(body.emptyNameCount).toBe(1);
+    expect(body.unnormalizedNameCount).toBe(1);
+  });
 });
 
 describe("POST — auth gate", () => {
@@ -302,5 +317,81 @@ describe("POST — apply", () => {
     expect(body.nothingToDo).toBe(true);
     expect(db.$transaction).not.toHaveBeenCalled();
     expect(logAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST — guest-name normalize/fill/mismatch (DEC-052)", () => {
+  /** Routes the shared `guestStay.findMany` mock by `where` shape, since the route issues a
+   *  separate query for Airbnb candidates (`sourceChannel: "airbnb"`) vs. every non-merged
+   *  row (the universal normalize pass). */
+  function mockGuestStayFindMany(airbnbRows: unknown[], allRows: unknown[]) {
+    db.guestStay.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) =>
+      where.sourceChannel === "airbnb" ? airbnbRows : allRows
+    );
+  }
+
+  it("dry run reports a planned name normalization for a row outside the submitted stays[]", async () => {
+    mockGuestStayFindMany(
+      [],
+      [{ id: 42, guestFirstName: "NiÑA", guestLastName: "Maranan", sourceChannel: "manual", externalReservationCode: null, bookingId: null, reservationStatus: "confirmed" }]
+    );
+    const res = await post({ stays: [] });
+    const body = await res.json();
+    expect(body.counts.nameNormalize).toBe(1);
+    expect(body.nameNormalize[0]).toMatchObject({
+      guestStayId: 42,
+      before: { guestFirstName: "NiÑA", guestLastName: "Maranan" },
+      after: { guestFirstName: "Niña", guestLastName: "Maranan" },
+    });
+  });
+
+  it("apply writes the planned normalization in the same transaction", async () => {
+    mockGuestStayFindMany(
+      [],
+      [{ id: 42, guestFirstName: "NiÑA", guestLastName: "Maranan", sourceChannel: "manual", externalReservationCode: null, bookingId: null, reservationStatus: "confirmed" }]
+    );
+    const dry = await (await post({ stays: [] })).json();
+    const res = await post({ stays: [], confirm: CONFIRM, planHash: dry.planHash });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.applied.nameNormalized).toEqual([42]);
+    expect(db.guestStay.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 42 }, data: expect.objectContaining({ guestFirstName: "Niña", guestLastName: "Maranan" }) })
+    );
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("normalizeGuestNames: false skips the normalize-candidates query entirely", async () => {
+    mockGuestStayFindMany([], [{ id: 42, guestFirstName: "NiÑA", guestLastName: "Maranan", sourceChannel: "manual", externalReservationCode: null, bookingId: null, reservationStatus: "confirmed" }]);
+    const res = await post({ stays: [], normalizeGuestNames: false });
+    const body = await res.json();
+    expect(body.counts.nameNormalize).toBe(0);
+  });
+
+  it("fills an empty name on a matched Airbnb row and reports nameFilled", async () => {
+    mockGuestStayFindMany(
+      [
+        { id: 88, propertyId: 10, checkInDate: new Date("2026-12-08T00:00:00Z"), checkOutDate: new Date("2026-12-09T00:00:00Z"), externalReservationCode: "HM00000001", guestFirstName: null, guestLastName: null, guestPhone: null, guestEmail: null, guestCount: null, reservationStatus: "confirmed", fieldProvenance: null },
+      ],
+      []
+    );
+    const dry = await (await post({ stays: [stay()] })).json();
+    expect(dry.airbnbEnrich[0]).toMatchObject({ existingId: 88, nameFilled: true });
+    const res = await post({ stays: [stay()], confirm: CONFIRM, planHash: dry.planHash });
+    expect(res.status).toBe(200);
+    const updateArgs = db.guestStay.update.mock.calls.find((c: unknown[]) => (c[0] as { where: { id: number } }).where.id === 88)![0] as { data: Record<string, unknown> };
+    expect(updateArgs.data).toMatchObject({ guestFirstName: "Guest", guestLastName: "A" });
+  });
+
+  it("reports a mismatch and never writes the differing payload name", async () => {
+    mockGuestStayFindMany(
+      [
+        { id: 88, propertyId: 10, checkInDate: new Date("2026-12-08T00:00:00Z"), checkOutDate: new Date("2026-12-09T00:00:00Z"), externalReservationCode: "HM00000001", guestFirstName: "Guest", guestLastName: "X", guestPhone: null, guestEmail: null, guestCount: null, reservationStatus: "confirmed", fieldProvenance: null },
+      ],
+      []
+    );
+    const dry = await (await post({ stays: [stay({ guestName: "Guest A" })] })).json();
+    expect(dry.airbnbNameMismatch).toHaveLength(1);
+    expect(dry.airbnbNameMismatch[0]).toMatchObject({ existingId: 88 });
   });
 });

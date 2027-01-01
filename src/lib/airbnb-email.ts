@@ -21,6 +21,7 @@
 
 import { toUtcMidnight } from "@/lib/dates";
 import { extractAirbnbReservationCode } from "@/lib/guest-stay";
+import { normalizeGuestName, splitGuestName } from "@/lib/guest-name";
 import { HOUSE_SLUGS } from "@/lib/property-house-hours";
 
 export { extractAirbnbReservationCode };
@@ -207,14 +208,17 @@ export interface GuestNameParts {
   lastName: string | null;
 }
 
-/** Splits "Jane Doe" into { firstName: "Jane", lastName: "Doe" }; one token → first name only. */
+/**
+ * Splits "Jane Doe" into { firstName: "Jane", lastName: "Doe" }; one token → first name only.
+ * DEC-052: the name is normalized (proper-cased, invisible characters stripped, a trailing
+ * pronoun parenthetical removed) before splitting, so a real Airbnb body's ALL-CAPS headline
+ * ("GUEST A AGREED TO CHANGE THEIR RESERVATION") never lands in the registry shouting.
+ */
 function splitName(name: string): GuestNameParts {
-  const trimmed = normalizeEmailText(name);
-  if (!trimmed) return { firstName: null, lastName: null };
-  const parts = trimmed.split(" ").filter(Boolean);
-  if (parts.length === 0) return { firstName: null, lastName: null };
-  if (parts.length === 1) return { firstName: parts[0], lastName: null };
-  return { firstName: parts.slice(0, -1).join(" "), lastName: parts[parts.length - 1] };
+  const normalized = normalizeGuestName(normalizeEmailText(name));
+  if (!normalized) return { firstName: null, lastName: null };
+  const { first, last } = splitGuestName(normalized);
+  return { firstName: first, lastName: last };
 }
 
 /**
