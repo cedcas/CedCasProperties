@@ -4,6 +4,24 @@
 
 ---
 
+## 2027-01-01 — December 2026 SEO review: site items 11–16 (content/seo-dec-review-site-010127)
+
+Area: Website, SEO, Blog
+
+Status: Committed locally on `content/seo-dec-review-site-010127`, built on `origin/dev`. Not pushed, no PR (explicit task constraint). No migration, no Haven chat/prompt/property-copy change, no production writes.
+
+### Outcome
+Cedric approved the December 2026 SEO review's batched Claude Code brief (site items 11–16) on 2027-01-01. Six items, three app-side fixes, one plugin artifact, two investigations:
+
+- **Item 11 (contextual links):** `src/components/sections/DiscoverLipa.tsx` gained a "Planning your Lipa trip?" block linking all four declining blog guides (things-to-do, best-lomi, Casa de Segunda, Mt Maculot); `src/app/staycation/page.tsx`'s existing `WEEKEND_LINKS` in-body links gained the two guides it was missing (things-to-do, Maculot — lomi and Casa de Segunda were already linked); `Footer.tsx`'s Quick Links gained a `/newsletter` entry (the Jan 1 crawl found no inbound static-HTML link to it anywhere). All plain `<a href>`/`<Link>`, server-rendered.
+- **Item 12 (GA4 attribution, investigation only):** live-`curl`-confirmed the blog's `gtag('config', …)` snippet still carries no `linker` config, so the Nov 2026 cross-domain-linker fix ([DEC-041](HIL_DECISIONS.md)) remains one-sided — most likely why December recorded zero `booking_confirmed`/`check_availability` events on any blog-landing session despite the blog bringing most organic traffic. No code fix exists in this repo (the blog's half is a WordPress theme-head edit or a GA4 Admin setting); flagged for Cedric. The `(not set)` blog landing-page count (25 → 13) remains unexplained, needs a live GA4 DebugView session.
+- **Item 13 (UTM standardization):** re-confirmed `utm_source=launcher`/`utm_source=greeting` are not generated anywhere in this repo (whole-repo grep, zero matches, same method as the November finding) — most likely external, flagged for Cedric. `utm_source=blog&utm_medium=cta` (the blog's article CTA) *is* generated in this repo; fixed in the new `hil-seo` 1.1.13 artifact (below) to `utm_medium=referral`, a GA4-recognized medium — forward-only, doesn't retag already-recorded sessions.
+- **Item 14 (Mickey Sleeps 7 title):** `clampSeoTitle()` (`src/lib/seo-metadata.ts`) could still cut its word-boundary fallback right after a preposition/article/conjunction when no segment separator fell inside the character budget — live on Mickey Sleeps 7 ("...House in | Haven in Lipa"). New `stripDanglingTrailingWords()` pass strips a short stop-word list (`in`, `with`, `for`, `and`, `the`, `a`, `of`, `to`, `near`) from the end after the existing cut; Mickey Sleeps 7 now clamps to "Mickey-Themed Family Staycation House". The other four property titles re-verified byte-for-byte unchanged. Unit-tested.
+- **Item 15 (blog `/properties/*` 404, blog-home image alt):** new `hil-seo` 1.1.13 artifact (`content/seo/runs/010127/`, not uploaded) adds `includes/properties-redirect.php` (301s `blog.haveninlipa.com/properties/*` to the same path on `haveninlipa.com`, working around a `wp_safe_redirect()`/`allowed_redirect_hosts` gotcha for the cross-domain target) and extends `includes/image-alt.php` to also run on the blog homepage (`is_home()`), fixing its featured image's empty `alt`. Both hand-traced only — no `php` CLI available in this sandbox, same limitation as every prior `hil-seo` session.
+- **Item 16 (meta length):** `/ambassadors`' title/description (76/175 chars rendered) and home's description (169 chars) shortened to 54/114/134, keywords up front, no rates/promos added.
+
+No Haven chat code/prompts/knowledge touched. Lint/typecheck clean; `vitest run` clean for every file this session touched (6 pre-existing failures in `src/lib/haven/__tests__/chat-service.test.ts`, unrelated to this branch's diff, left as found per the task's explicit "don't touch Haven chat" instruction). See [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md) for the Cedric-facing next steps and `/workspace/hil-marketing/seo/fixes-2027-01/site-report.md` for the full per-item report.
+
 ## 2026-12-26 — Schedule the Airbnb email enrichment cron in vercel.json (chore/schedule-airbnb-email-sync-cron)
 
 Area: Website

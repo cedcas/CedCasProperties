@@ -1,6 +1,18 @@
 # Haven in Lipa — SEO Specification
 
-> **Last updated:** 2026-12-01 (§5, §6, §9, §11, §14 — November SEO review batch: property-
+> **Last updated:** 2027-01-01 (§5, §8, §9, §11, §14 — December SEO review, site items
+> 11–16: `clampSeoTitle()` gains a dangling-trailing-word strip fixing the live Mickey
+> Sleeps 7 title (§5); `/ambassadors` and home title/meta shortened (§5); `hil-seo` v1.1.13
+> artifact built — `utm_medium=cta` → `utm_medium=referral` on the blog's article CTA
+> (§9/§14), a new `/properties/*` → main-site redirect (§8/§9), and the blog homepage's
+> featured-image `alt` fill-in (§9/§11) — none uploaded; confirmed via live `curl` that the
+> DEC-041 cross-domain linker is still one-sided (blog side has no `linker` config) and
+> that `utm_source=launcher`/`utm_source=greeting` are still not generated anywhere in this
+> repo (§14); home/`/staycation` gained contextual links to 4 declining blog guides plus a
+> `/newsletter` footer link — see [HIL Website Technical
+> Specification.md](HIL%20Website%20Technical%20Specification.md). Branch
+> `content/seo-dec-review-site-010127`, built on `origin/dev`, committed, not pushed, no
+> PR.) Prior: 2026-12-01 (§5, §6, §9, §11, §14 — November SEO review batch: property-
 > title length clamp and home canonical/`og:url` trailing-slash fix (§5–6); `hil-seo`
 > v1.1.12 artifact built, image `alt` fill-in (§9, §11), stacked on the still-unuploaded
 > v1.1.11; wedding-guest post title investigated, confirmed as designed per `SEO-DEC-031`,
@@ -225,6 +237,18 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   `hil-seo` 1.1.6 suffix-drop rule (`SEO-DEC-031`) because that rule only ever drops the
   suffix — it was never designed to shorten an already-long bare title. Confirmed as
   designed, not a defect; title candidates are in the `hil-seo` 1.1.12 Deploy Note (see §9).
+- **2027-01-01 (December SEO review, site item 14):** `clampSeoTitle()`'s word-boundary cut
+  could still land on a dangling preposition/article/conjunction when no segment separator
+  fell inside its budget — live on Mickey Sleeps 7 (`"...House in | Haven in Lipa"`). A new
+  `stripDanglingTrailingWords()` pass strips one trailing stop word at a time (`in`, `with`,
+  `for`, `and`, `the`, `a`, `of`, `to`, `near`) after the existing cut. Mickey Sleeps 7 now
+  clamps to `"Mickey-Themed Family Staycation House"`; the other four property titles are
+  unaffected (re-verified, byte-for-byte identical output). No DB write. See [HIL Website
+  Technical Specification.md](HIL%20Website%20Technical%20Specification.md).
+- **2027-01-01 (site item 16):** `/ambassadors`' rendered title (76 chars) and meta
+  description (175) and home's meta description (169) were all over budget. Shortened to
+  54/114/134 chars respectively, keywords up front, no rate/promo figures added. No DB
+  write — both are hardcoded page-level `metadata` exports, not DB-seeded fields.
 
 ---
 
@@ -300,6 +324,19 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   holds the slug list; a new post requires adding its slug there. Checked against the
   app's real top-level routes so a future slug can't shadow one.
 
+### Built 2027-01-01, `hil-seo` v1.1.13 (December SEO review, site item 15 — artifact only, not uploaded)
+- The **reverse** direction of the fix above: `blog.haveninlipa.com/properties` and
+  everything beneath it (e.g. `/properties/cozy-1-bedroom`) 404 on the blog — confirmed live
+  via `curl` on 2027-01-01 — because the blog has no `/properties` content of its own; the
+  Dec GA4 data recorded one organic session landing on exactly that 404'd path. A new
+  `includes/properties-redirect.php` module in the `hil-seo` plugin 301s the request to the
+  same path on `https://haveninlipa.com`, query string preserved, only once WordPress has
+  already resolved the request as a 404 (so a future real `/properties`-prefixed blog post
+  is never shadowed). Not a Redirection-plugin rule — those are WordPress admin state, not
+  code this repo can version, same reasoning already applied to `includes/social-links.php`.
+  Detail, including the `wp_safe_redirect`/`allowed_redirect_hosts` gotcha this module has to
+  work around: [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md).
+
 ---
 
 ## 9. Schema ownership
@@ -351,6 +388,13 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   post's rendered output — see §11. Not schema/structured-data, recorded here for the same
   reason as the 1.1.11 entry above. Detail:
   [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md).
+- **2027-01-01, `hil-seo` v1.1.13 (artifact built, `content/seo/runs/010127/`, pending
+  Owner upload; December SEO review, site items 13/15):** three changes, none
+  schema/structured-data — recorded here for the same single-lookup reason as the entries
+  above. (1) `includes/article-cta.php`'s link changes from `utm_medium=cta` to
+  `utm_medium=referral` — see §13. (2) New `includes/properties-redirect.php` — see §8. (3)
+  `includes/image-alt.php` also runs on the blog homepage — see §11. Detail: [HIL Blog
+  Technical Specification.md](HIL%20Blog%20Technical%20Specification.md).
 
 ### Durable decision (this migration)
 - Schema ownership boundaries above are **unchanged**. `content/seo/schema/` (new, empty
@@ -397,6 +441,15 @@ The original order (upload v1.1.1 → robots → 301 → GSC → verify → purg
   overwriting a non-empty existing `alt`; decorative images (`role="presentation"`/
   `aria-hidden="true"`) get an explicit `alt=""`. Artifact-only as of this entry, pending
   Owner upload.
+- **2027-01-01 (December SEO review, site item 15):** the blog homepage's own featured
+  image still rendered `alt=""` — confirmed via `curl` (the top post's 1200×680 "featured"
+  image, `class="...wp-post-image"`, no `wp-image-<ID>` class) — because `image-alt.php`
+  was scoped to `is_singular('post')` only, by design, in 1.1.12. `hil-seo` 1.1.13
+  (artifact only, not uploaded) widens the guard to also run on `is_home()`. No queried
+  object exists there, so every homepage image resolves via attachment alt meta or a
+  cleaned-up filename — the same existing priority chain minus the title-fallback step,
+  not new logic. Singular-post behavior is unchanged. See [HIL Blog Technical
+  Specification.md](HIL%20Blog%20Technical%20Specification.md).
 
 ### Shipped 2026-11-12 (`feature/haven-chat-batch-111226`, October SEO review items #9–10)
 - The fallback alt pattern is now `"{basePropertyName} vacation rental in {city} — photo
@@ -584,6 +637,62 @@ after Sep 3 ≈ 15 by ≈ 14 users. `stay_match_click` fired only on 2026-08-27 
   this task couldn't perform; flagged for the Owner. See
   [HIL Blog Technical Specification.md](HIL%20Blog%20Technical%20Specification.md) → GA4
   cross-domain attribution.
+
+### December follow-up: linker still one-sided, campaign-tag standardization (2027-01-01, December SEO review, site items 12/13)
+- **The DEC-041 cross-domain linker is still not effectively working**, confirmed by
+  `curl`-fetching both sites' live HTML on 2027-01-01: `blog.haveninlipa.com`'s `gtag`
+  snippet is `gtag('config', 'G-2SV2PXYB7T');` with **no `linker` config at all** — the
+  main site's half (merged Dec 1) only decorates the main site's own outbound links *to*
+  the blog domain; it cannot make the blog decorate its links *to* the main site, and
+  Google's own cross-domain-linking guidance is that **both** domains need the other
+  listed to work reliably in both directions. This is the most likely cause of two
+  December findings in one step: (a) **zero December sessions landing on any
+  `blog.haveninlipa.com` page recorded a `booking_confirmed` or `check_availability`**
+  (review §2/§7) even though the blog brings most organic traffic — without the blog's
+  half of the linker, a blog→main click starts a brand-new GA4 client/session on the main
+  site, so any later conversion is credited to *that* new session's own landing page
+  (usually `/properties` or similar), never back to the original blog article; and (b) the
+  blog's `(not set)` organic-landing-page count, while down (25 → 13), is a **different,
+  unrelated** issue — the snippet calls `gtag('config', …)` with no explicit
+  `page_location`, which should default reliably to `document.location.href`, so this one
+  still needs a live GA4 DebugView/Explore session to diagnose (unchanged from the
+  November finding — no repo-side cause found). **Needs Cedric, no code fix available in
+  this repo:** add `linker: { domains: ['haveninlipa.com', 'blog.haveninlipa.com'] }` to
+  the *blog's* `gtag('config', …)` call (the WordPress theme head — see [HIL Blog Technical
+  Specification.md](HIL%20Blog%20Technical%20Specification.md)), or use GA4 Admin →
+  Data Streams → the blog stream → "Configure domains," which needs no code. Per
+  `GA4_MP_ENABLED`/env constraints on this task, no server-side Measurement Protocol
+  fallback was enabled or considered.
+- **`utm_source=launcher` (6 December sessions, down from 31) and `utm_source=greeting` (2
+  sessions, 1 booking) are still not generated anywhere in this repo** — re-ran the same
+  whole-repo grep as the November finding (`src`, `public` incl. `haven-embed.js`, `docs`,
+  `scripts`, `content/seo/`) for both literal strings: zero matches for either as a URL
+  query parameter. `"greeting"` *does* exist in this repo — `ChatWidget.tsx`'s `OpenSource`
+  type and `haven_ai_open`'s `source: "greeting"` event parameter, fired when the chat's
+  arrival greeting pop-up is opened — but, same as `"launcher"`, it is only ever a custom
+  GA4 **event parameter** value, never written into a URL or assigned to `utm_source`; GA4
+  does not treat a custom event parameter named `source` as a session-source override
+  (confirmed against GA4's public reserved-parameter documentation before ruling this out —
+  `source`/`medium`/`campaign` are not on that list). Both remain most likely external
+  (a link-in-bio/SMS-bio link, a Messenger "greeting" screen or similar chat-launcher
+  referral flow, or another third-party embed) — flagged for the Owner, same fallback as
+  November: a GA4 Admin custom channel-group rule naming each exact session-source value.
+- **`utm_source=blog&utm_medium=cta` (3 December sessions, all "Unassigned") is generated
+  in this repo** — `content/seo/runs/120126/hil-seo-plugin/includes/article-cta.php`'s
+  sitewide "Check availability" CTA (built 2026-11-30, `SEO-DEC`-adjacent decision DEC-040,
+  not yet confirmed live on WordPress as of this review). `cta` is not a medium GA4's
+  default channel grouping recognizes, so every session through this link reports
+  "Unassigned" instead of a named channel. `hil-seo` v1.1.13 (artifact only, not uploaded)
+  changes it to `utm_medium=referral` — GA4's own reserved medium for the "Referral"
+  channel, and an accurate description of a cross-site click. **Effect on GA4 reporting:**
+  forward-only — sessions already recorded under `blog/cta` keep reporting "Unassigned" in
+  historical data; only sessions from pages served after this plugin upload report under
+  "Referral." No change was made to `src/lib/haven/chat-link.ts`'s own
+  `utm_source=blog&utm_medium=haven_chat` tagging (the Haven "Ask on site" blog-embed
+  link) — `haven_chat` is not a GA4-recognized medium either (also reports "Unassigned"),
+  but it was not named in this review's findings and Haven chat code/links were
+  deliberately not touched this session; flagged here only so a future review doesn't
+  treat it as newly discovered.
 
 ### Open questions
 - Is Clarity or GTM actually deployed anywhere on HIL? Not found in `About HIL/` or the
