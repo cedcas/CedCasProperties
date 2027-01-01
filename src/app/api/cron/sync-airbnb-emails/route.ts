@@ -24,8 +24,9 @@ import { processAirbnbSyncMessage, runAirbnbNameBackfillPass } from "@/lib/airbn
  * Read-only, always: see src/lib/airbnb-email-imap.ts's header comment. Seen/unseen flags
  * are never altered; nothing is moved, deleted, or sent.
  *
- * Scheduled by Vercel Cron every 15 minutes via `vercel.json`'s `crons` block (Owner
- * decision, 2026-12-26) — same cadence as sync-external-calendars/poll-email-replies.
+ * Scheduled by Vercel Cron once daily at 6:00 AM Philippines time (22:00 UTC) via
+ * `vercel.json`'s `crons` block (Owner decision, 2027-01-01, DEC-054; previously every 15
+ * minutes, the same cadence as sync-external-calendars/poll-email-replies, since 2026-12-26).
  * Vercel Cron runs on the production deployment only and sends
  * `Authorization: Bearer $CRON_SECRET` itself.
  *
@@ -45,8 +46,8 @@ const TIME_BUDGET_MS = 45_000;
 // Hard ceiling (from request start) for the name-backfill pass — leaves 5s headroom under
 // `maxDuration` for its own connect/search/fetch/logout after whatever the regular poll
 // above already spent. If there's no budget left when the regular poll finishes, the pass is
-// skipped entirely for this run (it'll get another chance in 15 minutes) rather than risk a
-// timeout mid-write.
+// skipped entirely for this run (it'll get another chance on tomorrow's scheduled run) rather
+// than risk a timeout mid-write.
 const NAME_BACKFILL_DEADLINE_MS = 55_000;
 
 export async function GET(req: NextRequest) {

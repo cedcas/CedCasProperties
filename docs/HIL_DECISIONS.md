@@ -3496,3 +3496,45 @@ separate, unrelated UI gap found in the same admin area the task touched.
 None — additive. Extends DEC-049 (Airbnb email enrichment), DEC-051/DEC-052 (Payroll) without
 changing any of their decided behavior for data that was already correct, and fixes a defect
 in DEC-052's own payroll backfill extension before it caused a second incident.
+
+## DEC-054 — Airbnb email sync cron rescheduled to once daily at 6:00 AM Philippines time
+
+Date: 2027-01-01
+Status: Implemented on branch `chore/airbnb-sync-daily-010127` (from `origin/dev` at
+`14cc5e8`). No migration, no sync-behavior/lookback/limit change.
+Area: Website (UGSR / Airbnb email enrichment, cron scheduling)
+
+### Decision
+
+The Owner decided `GET /api/cron/sync-airbnb-emails` — the read-only IMAP poll plus its
+DEC-053 name-backfill pass — should run once daily at 6:00 AM Philippines time (22:00 UTC)
+instead of every 15 minutes. `vercel.json`'s `crons` entry for this route changes from
+`*/15 * * * *` to `0 22 * * *`; no other cron in `vercel.json` is touched. The route's own
+polling/authenticity/matching/backfill logic, lookback window (`AIRBNB_SYNC_LOOKBACK_DAYS`),
+and message cap (`AIRBNB_SYNC_MAX_MESSAGES`) are unchanged — only the invocation cadence
+moves.
+
+### Reason
+
+The Owner judged a daily check sufficient for reservation-email enrichment (unlike the
+checkout-abandonment/booking-requests crons, nothing here is time-sensitive to the guest) and
+preferred to reduce how often the route opens a mailbox connection.
+
+### Implications
+
+- Code comments in `src/app/api/cron/sync-airbnb-emails/route.ts` that described the prior
+  15-minute cadence are updated to describe the new daily schedule.
+- `docs/HIL Website Technical Specification.md` and
+  `docs/claude/HIL_FEAT_Unified_Guest_Stay_Registry.md` are updated to describe the current
+  schedule; DEC-049's and DEC-053's own text is left as the historical record of what was
+  true when each was written.
+- A name-less Airbnb `GuestStay` row now waits up to ~24h for the next scheduled
+  name-backfill attempt instead of ~15 minutes — acceptable per the Owner's stated
+  preference; manual enrichment via `/admin/guest-stays` remains the fallback, unchanged from
+  DEC-049/DEC-053.
+
+### Supersedes
+
+The cadence portion of DEC-049's "recommended cadence is every 15 minutes" note and of the
+`chore/schedule-airbnb-email-sync-cron` update recorded in DEC-053/`HIL_PROJECT_STATUS.md` —
+every other part of both decisions is unchanged.
