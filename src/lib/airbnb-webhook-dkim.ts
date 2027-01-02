@@ -28,19 +28,30 @@
  *  - A signature carrying `l=` (body length limit) is rejected outright — it is valid
  *    DKIM but is also a known vector for appending unsigned attacker content after the
  *    signed prefix, and this module has no legitimate reason to need it.
- *  - The signed header set (`h=`) MUST cover `From` and `Subject` (the fields this
- *    webhook actually uses to classify/process the message), and must also cover
- *    `Message-ID`/`Date` whenever the message carries one of those headers at all — a
- *    signature that leaves either unsigned is rejected, since an attacker could then
- *    freely rewrite whichever one the signer "forgot," while keeping a replayed valid
- *    signature over everything else.
- *  - Exactly one `From`, `Subject`, `Message-ID`, and `Date` header may be present in
- *    the message at all — a SECOND, unsigned instance of any of these is rejected
- *    outright, even if the signed one is legitimate. This closes the classic DKIM
- *    "header injection via duplicate header" hole, where a mail-parsing library and the
- *    DKIM verifier can each pick a different occurrence of a duplicated header (RFC 6376
- *    §3.5's bottom-up consumption rule deliberately makes this worse, not better, if
- *    duplicates are allowed at all).
+ *  - The signed header set (`h=`) MUST cover `From`, `Subject`, and `Date` — the fields
+ *    this webhook actually uses to classify/process the message and order it against
+ *    other mail — unconditionally (all three must exist and be signed at least once).
+ *    `Message-ID` is deliberately NOT required to be covered: a real sample of Airbnb's
+ *    actual production DKIM signatures (`d=automated.airbnb.com` / `d=express.airbnb.com`,
+ *    relayed via SendGrid) signs `content-type:date:from:mime-version:subject:(reply-to:)
+ *    to:cc:content-type:date:from:subject:to` — Message-ID is never in `h=` at all. Since
+ *    this module never trusts Message-ID for anything security-relevant (the webhook's
+ *    dedupe identity is derived from the signature itself, see `dedupeKey` below — NEVER
+ *    from Message-ID), requiring it to be signed would reject genuine Airbnb mail for no
+ *    safety benefit.
+ *  - **Header-coverage duplicate guard, generalized beyond "at most one instance."** For
+ *    `From`/`Subject`/`Date`, every occurrence of the header actually present in the
+ *    message must be consumed by some entry in `h=` (RFC 6376 §3.5's bottom-up rule: the
+ *    Nth occurrence of a name in `h=` consumes the next not-yet-used instance from the
+ *    bottom). A message may legitimately carry the SAME header twice with the SAME value
+ *    (the real Airbnb/SendGrid sample above signs `date`/`from`/`subject` each twice,
+ *    because the relaying hop duplicates them) as long as `h=` lists that name at least
+ *    as many times as it appears — every instance is then part of the signed hash. What
+ *    is rejected is a SURPLUS unsigned instance (message count > signed count) — the
+ *    classic DKIM "header injection via duplicate header" hole, where a mail-parsing
+ *    library and the DKIM verifier could each pick a different occurrence of a header if
+ *    an extra, unsigned one were allowed to exist. `Message-ID` is exempt from this guard
+ *    too, for the same reason it's exempt from the coverage requirement above.
  *  - The verified signature's `d=` domain must align to an accepted domain (default
  *    `airbnb.com`, see `isAlignedDomain`), AND the message's own `From:` address must
  *    (a) be an Airbnb domain per the shared `isAirbnbDomain()` rule in
@@ -66,6 +77,36 @@
  *    a DNS hiccup. A permanently missing/absent key (NXDOMAIN, NODATA, or no usable `p=`
  *    record) is NOT retried — it returns `verified: false` with no temporary flag.
  *
+ *  - **DNS: the public key lookup follows a CNAME.** Airbnb's real selectors
+ *    (`s1._domainkey.automated.airbnb.com`, `s1._domainkey.express.airbnb.com`) are
+ *    CNAMEs to SendGrid-hosted DKIM key records — the TXT record lives on the CNAME
+ *    TARGET, not on the selector name itself. A standards-compliant recursive resolver
+ *    returns the target's TXT record in the same answer when asked for TXT at a CNAME
+ *    name, so `dns.promises.resolveTxt(selector)` is expected to work unmodified in most
+ *    environments. `lookupPublicKey` nonetheless falls back to an EXPLICIT
+ *    `resolveCname` + `resolveTxt(target)` step whenever the direct TXT query comes back
+ *    empty or fails for a non-transient reason, so a resolver that does NOT auto-chase
+ *    CNAMEs for TXT still finds the key — no new dependency, just `node:dns`'s own
+ *    `resolveCname`.
+ *  - **Dedupe identity, never Message-ID.** Because `Message-ID` is not required to be
+ *    signed (see above), it must never be trusted as a stable identity for the webhook's
+ *    own redelivery dedupe (`ProcessedAirbnbEmail.messageId`) — an attacker (or a relay
+ *    bug) could change an otherwise byte-identical signed message's unsigned Message-ID
+ *    header on every delivery without invalidating the signature, which would defeat a
+ *    Message-ID-keyed dedupe entirely. Instead, a successful verification returns
+ *    `dedupeKey`: `sha256(b= + "|" + bh=)` hex-encoded — `b=` (the signature value) and
+ *    `bh=` (the signed body hash) are both themselves outputs of signing the message's
+ *    actual signed content, so this key is stable for the same signed message and changes
+ *    whenever any signed header or the body changes. The webhook route uses this, never
+ *    Message-ID, as the dedupe identity for a DKIM-verified delivery — see
+ *    `airbnb-webhook-auth.ts` and the route's own header comment for how it's threaded
+ *    through to `processAirbnbSyncMessage`. The daily IMAP cron's OWN dedupe (`direct`/
+ *    `forwarded` mode, `airbnb-email-imap.ts`/`airbnb-email-sync.ts`) is completely
+ *    unrelated and unchanged — it continues keying by the real Message-ID header, as it
+ *    always has; the two dedupe identities coexist in the same `ProcessedAirbnbEmail`
+ *    table, and cross-channel convergence to one `GuestStay` still happens via
+ *    reservation-code/property+dates matching (`airbnb-email-match.ts`), unchanged.
+ *
  * KNOWN FIDELITY LIMITATION (document for when the inbound provider is chosen): DKIM
  * verification depends on receiving the ORIGINAL message bytes unmodified. If the
  * provider's webhook payload re-serializes the message (e.g. normalizes CRLF to LF,
@@ -87,6 +128,10 @@ export interface DkimVerifyResult {
   verified: boolean;
   /** The `d=` domain of the signature that verified, only when `verified: true`. */
   domain: string | null;
+  /** `sha256(b= + "|" + bh=)`, hex-encoded, set only when `verified: true`. The stable
+   *  dedupe identity for this signed message — see this module's header comment. Never
+   *  derived from (and never includes) the message's Message-ID. */
+  dedupeKey?: string;
   /** Never includes secret material or guest PII — safe to log. */
   reason?: string;
   /** Set (`true`) only when the reason a signature could not be verified was a transient
@@ -97,6 +142,7 @@ export interface DkimVerifyResult {
 }
 
 export type ResolveTxtFn = (hostname: string) => Promise<string[][]>;
+export type ResolveCnameFn = (hostname: string) => Promise<string[]>;
 
 const MAX_SIGNATURES_CONSIDERED = 5;
 
@@ -257,6 +303,10 @@ function defaultResolveTxt(hostname: string): Promise<string[][]> {
   return dns.promises.resolveTxt(hostname);
 }
 
+function defaultResolveCname(hostname: string): Promise<string[]> {
+  return dns.promises.resolveCname(hostname);
+}
+
 /** DNS error codes (Node's `dns` module, mirroring the system resolver's c-ares codes)
  *  that indicate a transient failure worth retrying, as opposed to a permanent "no such
  *  domain/record" answer. See `lookupPublicKey`'s caller for how this is surfaced. */
@@ -279,18 +329,61 @@ function isTransientDnsError(err: unknown): boolean {
 
 type PublicKeyLookupResult = { ok: true; key: crypto.KeyObject } | { ok: false; temporary: boolean };
 
-/** Tries every TXT record at the selector's `_domainkey` name for a usable `p=` (RSA) key.
- *  Distinguishes a transient DNS failure (`temporary: true`) from a permanent absence of a
- *  usable key (NXDOMAIN/NODATA, or a record with no/empty `p=`) — `temporary: false`. */
-async function lookupPublicKey(selector: string, domain: string, resolveTxt: ResolveTxtFn): Promise<PublicKeyLookupResult> {
-  const hostname = `${selector}._domainkey.${domain}`;
-  let records: string[][];
+/**
+ * Fetches the TXT records to inspect for a usable `p=` key, following a CNAME explicitly
+ * when the direct TXT query at `hostname` comes back empty or fails for a non-transient
+ * reason. A standards-compliant resolver normally returns the CNAME target's TXT record
+ * directly when asked for TXT at a CNAME name (real selectors like
+ * `s1._domainkey.automated.airbnb.com` are CNAMEs to a SendGrid-hosted key record), so
+ * this fallback is a defensive no-op in the common case and only does real work against a
+ * resolver that doesn't auto-chase CNAMEs for TXT. A transient error on the direct query
+ * is returned immediately (`temporary: true`) — no point trying a fallback path against a
+ * resolver that's currently failing.
+ */
+async function resolveTxtFollowingCname(
+  hostname: string,
+  resolveTxt: ResolveTxtFn,
+  resolveCname: ResolveCnameFn
+): Promise<{ ok: true; records: string[][] } | { ok: false; temporary: boolean }> {
   try {
-    records = await resolveTxt(hostname);
+    const records = await resolveTxt(hostname);
+    if (records.length > 0) return { ok: true, records };
+  } catch (err) {
+    if (isTransientDnsError(err)) return { ok: false, temporary: true };
+  }
+
+  let targets: string[];
+  try {
+    targets = await resolveCname(hostname);
   } catch (err) {
     return { ok: false, temporary: isTransientDnsError(err) };
   }
-  for (const chunks of records) {
+
+  for (const target of targets) {
+    try {
+      const records = await resolveTxt(target);
+      if (records.length > 0) return { ok: true, records };
+    } catch (err) {
+      if (isTransientDnsError(err)) return { ok: false, temporary: true };
+    }
+  }
+  return { ok: false, temporary: false };
+}
+
+/** Tries every TXT record at the selector's `_domainkey` name (following a CNAME if
+ *  needed — see `resolveTxtFollowingCname`) for a usable `p=` (RSA) key. Distinguishes a
+ *  transient DNS failure (`temporary: true`) from a permanent absence of a usable key
+ *  (NXDOMAIN/NODATA, or a record with no/empty `p=`) — `temporary: false`. */
+async function lookupPublicKey(
+  selector: string,
+  domain: string,
+  resolveTxt: ResolveTxtFn,
+  resolveCname: ResolveCnameFn
+): Promise<PublicKeyLookupResult> {
+  const hostname = `${selector}._domainkey.${domain}`;
+  const lookup = await resolveTxtFollowingCname(hostname, resolveTxt, resolveCname);
+  if (!lookup.ok) return { ok: false, temporary: lookup.temporary };
+  for (const chunks of lookup.records) {
     const value = chunks.join("");
     const tags = parseTagList(value);
     if (!tags.p) continue; // absent/empty p= — revoked or not a key record
@@ -306,14 +399,18 @@ async function lookupPublicKey(selector: string, domain: string, resolveTxt: Res
   return { ok: false, temporary: false };
 }
 
-const HEADERS_REQUIRING_SINGLE_INSTANCE = ["from", "subject", "message-id", "date"];
-const HEADERS_ALWAYS_REQUIRED_SIGNED = ["from", "subject"];
+// Message-ID is deliberately excluded — see this module's header comment ("Dedupe
+// identity, never Message-ID"). From/Subject/Date are the fields this webhook actually
+// processes, so every instance of each that's present in the message must be covered by
+// `h=` (see the coverage-guard loop inside `verifyOneSignature` below).
+const HEADERS_REQUIRING_FULL_COVERAGE = ["from", "subject", "date"];
 
 async function verifyOneSignature(
   sigHeader: RawHeader,
   allHeaders: RawHeader[],
   body: Buffer,
   resolveTxt: ResolveTxtFn,
+  resolveCname: ResolveCnameFn,
   acceptedDomainSuffixes: string[]
 ): Promise<DkimVerifyResult> {
   const tags = parseTagList(sigHeader.rawValue) as DkimTags;
@@ -335,26 +432,29 @@ async function verifyOneSignature(
     return { verified: false, domain: null, reason: `DKIM d= domain not aligned: ${tags.d}.` };
   }
 
-  // Header-duplication guard: a second, unsigned instance of a header this webhook
-  // actually processes (From/Subject/Message-ID/Date) could disagree with the signed one
-  // and be the one our own parser picks up — reject the whole message outright.
-  for (const name of HEADERS_REQUIRING_SINGLE_INSTANCE) {
-    const count = allHeaders.filter((h) => h.name === name).length;
-    if (count > 1) {
-      return { verified: false, domain: null, reason: `Duplicate ${name} header present; rejected to prevent signature/content mismatch.` };
-    }
-  }
-
   const hList = tags.h.split(":").map((h) => h.trim().toLowerCase());
-  for (const required of HEADERS_ALWAYS_REQUIRED_SIGNED) {
-    if (!hList.includes(required)) {
-      return { verified: false, domain: null, reason: `DKIM signature does not cover the required ${required} header.` };
+
+  // Header-coverage guard, generalized beyond "at most one instance" (see header comment):
+  // From/Subject/Date must each exist at least once AND every instance present in the
+  // message must be consumed by a corresponding entry in `h=` — a surplus UNSIGNED
+  // instance is rejected, but a message may legitimately carry the same header more than
+  // once (e.g. a relay that duplicates From/Subject/Date) as long as `h=` covers all of
+  // them. Message-ID is exempt — never required, never checked here.
+  for (const name of HEADERS_REQUIRING_FULL_COVERAGE) {
+    const messageCount = allHeaders.filter((h) => h.name === name).length;
+    const signedCount = hList.filter((h) => h === name).length;
+    if (messageCount === 0) {
+      return { verified: false, domain: null, reason: `DKIM signature does not cover the required ${name} header.` };
     }
-  }
-  for (const name of ["message-id", "date"]) {
-    const present = allHeaders.some((h) => h.name === name);
-    if (present && !hList.includes(name)) {
-      return { verified: false, domain: null, reason: `Message carries a ${name} header that the DKIM signature does not cover.` };
+    if (signedCount === 0) {
+      return { verified: false, domain: null, reason: `DKIM signature does not cover the required ${name} header.` };
+    }
+    if (messageCount > signedCount) {
+      return {
+        verified: false,
+        domain: null,
+        reason: `Message carries an unsigned duplicate ${name} header; rejected to prevent signature/content mismatch.`,
+      };
     }
   }
 
@@ -387,7 +487,7 @@ async function verifyOneSignature(
   canonicalizedParts.push(canonicalizeHeader(sigHeaderForCanon));
   const signedData = Buffer.from(canonicalizedParts.join(""), "binary");
 
-  const lookup = await lookupPublicKey(tags.s, tags.d, resolveTxt);
+  const lookup = await lookupPublicKey(tags.s, tags.d, resolveTxt, resolveCname);
   if (!lookup.ok) {
     return {
       verified: false,
@@ -408,7 +508,11 @@ async function verifyOneSignature(
     return { verified: false, domain: null, reason: "DKIM signature did not verify." };
   }
 
-  return { verified: true, domain: tags.d.toLowerCase() };
+  const dedupeKey = crypto
+    .createHash("sha256")
+    .update(`${tags.b.replace(/\s+/g, "")}|${tags.bh.replace(/\s+/g, "")}`)
+    .digest("hex");
+  return { verified: true, domain: tags.d.toLowerCase(), dedupeKey };
 }
 
 /**
@@ -420,9 +524,10 @@ async function verifyOneSignature(
  */
 export async function verifyAirbnbDkimSignature(
   rawMessage: Buffer,
-  options: { resolveTxt?: ResolveTxtFn; acceptedDomainSuffixes?: string[] } = {}
+  options: { resolveTxt?: ResolveTxtFn; resolveCname?: ResolveCnameFn; acceptedDomainSuffixes?: string[] } = {}
 ): Promise<DkimVerifyResult> {
   const resolveTxt = options.resolveTxt ?? defaultResolveTxt;
+  const resolveCname = options.resolveCname ?? defaultResolveCname;
   const acceptedDomainSuffixes = options.acceptedDomainSuffixes ?? ["airbnb.com"];
 
   let headerBlock: string;
@@ -443,7 +548,7 @@ export async function verifyAirbnbDkimSignature(
   let temporaryDnsFailure = false;
   for (const sig of signatures) {
     try {
-      const result = await verifyOneSignature(sig, allHeaders, body, resolveTxt, acceptedDomainSuffixes);
+      const result = await verifyOneSignature(sig, allHeaders, body, resolveTxt, resolveCname, acceptedDomainSuffixes);
       if (result.verified) return result;
       if (result.reason) lastReason = result.reason;
       if (result.temporaryDnsFailure) temporaryDnsFailure = true;

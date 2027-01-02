@@ -1,14 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { parseAirbnbWebhookBody } from "@/lib/airbnb-webhook-adapter";
-import type { ParsedInboundAirbnbEmail } from "@/lib/airbnb-webhook-adapter";
-import {
-  checkBearerAuth,
-  checkSignatureAuth,
-  evaluateInboundEmailAuthenticity,
-  hasInboundSignatureHeader,
-} from "@/lib/airbnb-webhook-auth";
-import { processAirbnbSyncMessage } from "@/lib/airbnb-email-sync";
+import { checkBearerAuth, checkSignatureAuth, hasInboundSignatureHeader } from "@/lib/airbnb-webhook-auth";
+import { MAX_BODY_BYTES, PayloadTooLargeError, readBodyWithLimit, respondForParsedEmail } from "@/lib/airbnb-webhook-respond";
 import {
   hasAnySvixHeader,
   verifyResendWebhookSignature,
@@ -89,127 +82,31 @@ import {
  * Delegates entirely to `processAirbnbSyncMessage` (`src/lib/airbnb-email-sync.ts`,
  * DEC-049) for classification, extraction, matching, and the `GuestStay`/
  * `ProcessedAirbnbEmail` writes — the exact same function the daily IMAP cron calls.
- * That function's own `ProcessedAirbnbEmail.messageId` unique index makes an exact
- * redelivery (same Message-ID) a no-op; its match-by-`externalReservationCode`
- * (then by property+dates) logic is what prevents a SECOND `GuestStay` when the same
- * underlying reservation arrives once via this webhook and once via the IMAP cron (or
- * twice via this webhook with a forward that changed the Message-ID) — the second
- * call enriches the existing row instead of creating a new one. Never reads/writes
- * `Booking`, `AvailabilityBlock`, or `ExternalCalendarEvent` (DEC-049's one-way
- * invariant, unchanged). An UNTRUSTED webhook delivery is never persisted under its
- * real Message-ID either (review fix, DEC-055) — see `processAirbnbSyncMessage`'s own
- * comment — so it can never block a later genuine delivery of the same Message-ID.
- * The processed content always matches the verified bytes: when DKIM verified against
- * an attached original rather than the outer envelope, THAT candidate's own parsed
- * fields are what gets passed to `processAirbnbSyncMessage`, never the outer message's.
+ * **Dedupe identity for a DKIM-verified delivery is the signature-derived `dedupeKey`
+ * (`sha256(b=|bh=)`), NEVER the message's Message-ID** (DKIM fix, Jan 2027): Airbnb's
+ * real production signatures don't cover Message-ID, so it can't be trusted as a stable
+ * redelivery identity — an attacker (or a relay) could vary it on every delivery of an
+ * otherwise byte-identical signed message without invalidating the signature. That
+ * `dedupeKey` feeds `ProcessedAirbnbEmail.messageId`'s existing unique index, making an
+ * exact redelivery (even with a changed Message-ID) a no-op; the existing
+ * match-by-`externalReservationCode` (then by property+dates) logic is what prevents a
+ * SECOND `GuestStay` when the same underlying reservation arrives once via this webhook
+ * and once via the IMAP cron (whose OWN dedupe, for `direct`/`forwarded` mode, is
+ * unchanged — still keyed by the real Message-ID, since that mode's authenticity doesn't
+ * depend on this DKIM module at all). Never reads/writes `Booking`, `AvailabilityBlock`,
+ * or `ExternalCalendarEvent` (DEC-049's one-way invariant, unchanged). An UNTRUSTED
+ * webhook delivery is never persisted at all (review fix, DEC-055) — see
+ * `processAirbnbSyncMessage`'s own comment — so it can never block a later genuine
+ * delivery, under any Message-ID. The processed content always matches the verified
+ * bytes: when DKIM verified against an attached original rather than the outer envelope,
+ * THAT candidate's own parsed fields are what gets passed to `processAirbnbSyncMessage`,
+ * never the outer message's.
  *
  * ── Logging / responses — no PII, ever ─────────────────────────────────────────────────
  * Only outcome/classification/counts are logged or returned — never a guest name,
  * email, phone, subject, body, confirmation code, or secret. Errors are never echoed
  * back verbatim (could carry DB/host detail) — see `safeErrInfo`.
  */
-
-const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MiB — comfortably under Vercel's ~4.5 MB request-body ceiling
-
-function safeErrInfo(err: unknown): { name: string; code?: string } {
-  const name = err instanceof Error ? err.name : "UnknownError";
-  const code = typeof (err as { code?: unknown })?.code === "string" ? (err as { code: string }).code : undefined;
-  return code ? { name, code } : { name };
-}
-
-class PayloadTooLargeError extends Error {}
-
-/**
- * Reads the request body, enforcing `maxBytes` WHILE reading rather than buffering an
- * unbounded body first — streams via `req.body`'s reader when available (every real
- * Next.js/Vercel request) and aborts as soon as the cap is exceeded. Falls back to
- * `req.arrayBuffer()` (then checks the length) when no readable stream is exposed, e.g.
- * a test double that mocks only `arrayBuffer()` — still correct, just not streaming.
- */
-async function readBodyWithLimit(req: NextRequest, maxBytes: number): Promise<Buffer> {
-  const body = (req as unknown as { body?: ReadableStream<Uint8Array> | null }).body;
-  if (body && typeof body.getReader === "function") {
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          await reader.cancel().catch(() => {});
-          throw new PayloadTooLargeError();
-        }
-        chunks.push(value);
-      }
-    }
-    return Buffer.concat(chunks.map((c) => Buffer.from(c)));
-  }
-  const buf = Buffer.from(await req.arrayBuffer());
-  if (buf.length > maxBytes) throw new PayloadTooLargeError();
-  return buf;
-}
-
-type ProviderLabel = "generic" | "resend";
-
-/**
- * Shared tail end of both branches: runs the already-parsed email through the existing
- * DKIM content-authenticity check and `processAirbnbSyncMessage` (DEC-049), and builds
- * the no-PII response. `provider` is logged only (never part of the response body) so
- * an operator can tell which path a given log line came from.
- */
-async function respondForParsedEmail(email: ParsedInboundAirbnbEmail, provider: ProviderLabel): Promise<NextResponse> {
-  try {
-    const authVerdict = await evaluateInboundEmailAuthenticity(email);
-
-    if (!authVerdict.trusted && authVerdict.temporaryDnsFailure) {
-      // Nothing is recorded — a transient DNS failure says nothing about the message's
-      // authenticity, so the provider should retry rather than have it misclassified.
-      return NextResponse.json({ error: "dns_temporarily_unavailable" }, { status: 503 });
-    }
-
-    // Process the candidate that actually verified (its own Subject/body/Message-ID/
-    // Date/From), never the outer message's content just because it was untrusted.
-    const effectiveEmail = authVerdict.trusted ? authVerdict.email : email;
-
-    const result = await processAirbnbSyncMessage(
-      prisma,
-      { mode: "webhook_dkim", allowedForwarders: [] },
-      {
-        messageId: effectiveEmail.messageId,
-        emailDate: effectiveEmail.emailDate,
-        subject: effectiveEmail.subject,
-        bodyText: effectiveEmail.bodyText,
-        fromAddress: effectiveEmail.fromAddress,
-        returnPath: effectiveEmail.returnPath,
-        authenticationResults: [],
-        receivedSpf: [],
-        dkimSignatureDomains: [],
-        dkimVerified: authVerdict.trusted,
-        dkimAlignedDomain: authVerdict.trusted ? authVerdict.alignedDomain : null,
-      }
-    );
-
-    console.log("[webhook] airbnb-email:", {
-      provider,
-      outcome: result.outcome,
-      classification: result.classification,
-      skippedAlreadyProcessed: result.skippedAlreadyProcessed,
-      needsReview: result.needsReview,
-    });
-
-    return NextResponse.json({
-      outcome: result.outcome,
-      classification: result.classification,
-      skippedAlreadyProcessed: result.skippedAlreadyProcessed,
-      needsReview: result.needsReview,
-    });
-  } catch (err) {
-    console.error("[webhook] airbnb-email failed:", { provider, ...safeErrInfo(err) });
-    return NextResponse.json({ error: "processing_failed" }, { status: 500 });
-  }
-}
 
 /**
  * Resend branch — see `src/lib/airbnb-resend-adapter.ts` and this route's own header
