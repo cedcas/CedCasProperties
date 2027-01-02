@@ -189,7 +189,7 @@ export default async function Footer() {
               </div>
               <div className="flex gap-3 items-center">
                 <i className="fa-solid fa-phone text-[#FF5371] text-[14px] flex-shrink-0" />
-                <a href="tel:+639066554415" className="hover:text-[#FF5371] transition-colors">+63 906 655 4415</a>
+                <a href="tel:+639665224975" className="hover:text-[#FF5371] transition-colors">+63 966 522 4975</a>
               </div>
               <div className="flex gap-3 items-center">
                 <i className="fa-solid fa-envelope text-[#FF5371] text-[14px] flex-shrink-0" />

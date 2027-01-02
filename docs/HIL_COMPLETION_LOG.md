@@ -4,6 +4,29 @@
 
 ---
 
+## 2027-01-02 — Public customer-service number switched to +63 966 522 4975; "Phone / WhatsApp" → "Call / Text" (DEC-056)
+
+Area: Website / Content
+
+Status: Built and tested on `content/switch-public-phone-010227` (from `origin/dev`), committed locally, not pushed, no PR.
+
+### Outcome
+Cedric replaced HIL's public customer-service number. Every guest-facing and server-side copy of the retired number (`0906 655 4415` / `+63 906 655 4415` / `+639066554415`) is replaced with the new number (`0966 522 4975` / `+63 966 522 4975` / `+639665224975`), preserving each location's existing format: `Footer.tsx`, `ContactForm.tsx`, `about/page.tsx`, `privacy/page.tsx`, `terms/page.tsx`, `faqs.ts` (feeds Haven chat), `local-business-schema.ts` (`BUSINESS_PHONE`), `property-schema.ts` (`CONTACT_PHONE`), the booking-notification email templates (`api/bookings/route.ts`, `api/admin/bookings/[id]/route.ts`, `booking-request-emails.ts`), and `prisma/seed-quick-replies.ts`'s check-in reminder template. The "Phone / WhatsApp" label (ContactForm, About) is changed to "Call / Text" — WhatsApp reachability on the new number isn't confirmed yet.
+
+The old number remains live and monitored during the transition; nothing was disabled. The Google Business Profile listing itself is an external system and was not updated (Owner-only action) — flagged in a code comment in `local-business-schema.ts` and in DEC-056. Any `QuickReply` row already seeded in the database before this change (e.g. the check-in reminder) still has the old number baked into its stored `bodyTemplate`, because `prisma/seed-quick-replies.ts` skips the create when a row with that name already exists — such a row must be hand-edited in admin **Messages > Quick Replies**. Historical references left untouched on purpose: `docs/HIL_COMPLETION_LOG.md`'s own pre-existing 2026-10-10 entry, `content/seo/runs/**` artifacts, and the 2026-10-10 GBP-alignment comment in `local-business-schema.ts`.
+
+### Material Changes
+- `src/components/layout/Footer.tsx`, `src/components/sections/ContactForm.tsx`, `src/app/about/page.tsx`, `src/app/privacy/page.tsx`, `src/app/terms/page.tsx`, `src/lib/faqs.ts`.
+- `src/lib/local-business-schema.ts` (`BUSINESS_PHONE`, updated header comment), `src/lib/property-schema.ts` (`CONTACT_PHONE`).
+- `src/app/api/bookings/route.ts`, `src/app/api/admin/bookings/[id]/route.ts`, `src/lib/booking-request-emails.ts`, `prisma/seed-quick-replies.ts` (number + a new note on the seed's skip-if-exists behavior).
+- Tests updated: `src/lib/__tests__/local-business-schema.test.ts`, `src/lib/haven/__tests__/masking.test.ts` (sample numbers only — `maskPii()`'s matching behavior unchanged).
+- No migration, no schema/DB change, no deploy. `npx tsc --noEmit` clean; targeted `vitest run` clean.
+
+### References
+See [DEC-056](HIL_DECISIONS.md) for the full writeup.
+
+---
+
 ## 2027-01-01 — Payroll backfill write-ordering fix, automatic Airbnb-email name backfill, Guest Stays pagination (DEC-053)
 
 Area: Website/Application (UGSR registry, Airbnb email enrichment, admin reporting, admin UI)
