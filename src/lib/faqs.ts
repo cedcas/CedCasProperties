@@ -125,7 +125,7 @@ export const faqs: Faq[] = [
   // ── Changes, Cancellations, and Refunds ──────────────────────────────
   {
     q: "What is your cancellation and refund policy?",
-    a: "100% refund for cancellations 7 or more days before check-in. 50% refund 3–7 days out. No refund inside 3 days or for no-shows. To cancel, email customerservice@haveninlipa.com or call +63 906 655 4415.",
+    a: "100% refund for cancellations 7 or more days before check-in. 50% refund 3–7 days out. No refund inside 3 days or for no-shows. To cancel, email customerservice@haveninlipa.com or call +63 966 522 4975.",
     links: [{ phrase: "cancellations", href: "/terms" }],
   },
 
@@ -142,7 +142,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "How can I contact Haven in Lipa before booking?",
-    a: "Message us on Facebook (facebook.com/haveninlipa), email customerservice@haveninlipa.com, or call/text +63 906 655 4415. You can also use the chat widget on this site for quick answers, any time.",
+    a: "Message us on Facebook (facebook.com/haveninlipa), email customerservice@haveninlipa.com, or call/text +63 966 522 4975. You can also use the chat widget on this site for quick answers, any time.",
     links: [{ phrase: "Message us on Facebook", href: "/#contact" }],
   },
 ];

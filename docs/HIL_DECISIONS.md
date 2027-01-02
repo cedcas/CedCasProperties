@@ -4067,3 +4067,64 @@ gateway secret) and the base decision's generic-route/`AIRBNB_INBOUND_WEBHOOK_SE
 Implications, to the extent they described code now removed — the code and env vars no
 longer exist. The Hostinger mailbox-webhook addendum above, DEC-054 (daily cron), and every
 other part of this decision are unaffected.
+
+---
+
+## DEC-056 — Public customer-service number switched to +63 966 522 4975; "Phone / WhatsApp" label changed to "Call / Text"
+
+Date: 2027-01-02
+Status: Active
+Area: Website | Content | Cross-Workstream
+
+### Decision
+Cedric replaced HIL's public customer-service phone number. Every guest-facing surface and
+every server-side copy of the number in this repo now use the new number, in whichever
+format that location already used (local `0966 522 4975`, international
+`+63 966 522 4975`, compact E.164 `+639665224975`, or `tel:+639665224975`):
+`src/components/layout/Footer.tsx`, `src/components/sections/ContactForm.tsx`,
+`src/app/about/page.tsx`, `src/app/privacy/page.tsx`, `src/app/terms/page.tsx`,
+`src/lib/faqs.ts` (feeds Haven chat), `src/lib/local-business-schema.ts`
+(`BUSINESS_PHONE`, the site-wide `LodgingBusiness` JSON-LD), `src/lib/property-schema.ts`
+(`CONTACT_PHONE`, the per-property `VacationRental` JSON-LD), `src/app/api/bookings/route.ts`,
+`src/app/api/admin/bookings/[id]/route.ts`, `src/lib/booking-request-emails.ts` (all three
+booking-notification email templates), and `prisma/seed-quick-replies.ts`'s check-in
+reminder template. The retired number (`0906 655 4415` / `+63 906 655 4415` /
+`+639066554415`) is left untouched only in historical record — `docs/HIL_COMPLETION_LOG.md`'s
+pre-existing dated entries, `content/seo/runs/**` artifacts, and the 2026-10-10 GBP-alignment
+comment in `local-business-schema.ts` describing what was true then.
+
+The "Phone / WhatsApp" label (ContactForm and About contact panels) is changed to
+**"Call / Text"** — WhatsApp reachability on the new number is not yet confirmed, so the
+label no longer promises a channel that may not work. Cedric can ask to add WhatsApp back
+once it's confirmed on the new line.
+
+### Reason
+Cedric switched the line the business publishes for guest contact and cancellations. Saying
+"Phone / WhatsApp" for a number not yet confirmed to support WhatsApp would be a guest-facing
+claim this repo can't currently verify (see CLAUDE.md: ask before customer-visible/public
+claim changes) — "Call / Text" describes only what's confirmed.
+
+### Implications
+- The old line (`0906 655 4415`) remains live and monitored during the transition — this
+  change does not disable, forward, or deprovision it; both numbers may receive guest
+  contact for some period, which is expected and intentional.
+- The **Google Business Profile listing itself is an external system and was NOT updated by
+  this change** (GBP console confirmations are an Owner-only action, CLAUDE.md role 1). Until
+  Cedric updates it there, GBP may still display the retired number, and
+  `local-business-schema.ts`'s `telephone`/`BUSINESS_PHONE` will disagree with the live GBP
+  listing until that's done — flagged in a code comment in that file.
+- Any **existing** `QuickReply` row in the database seeded before this change (e.g. the
+  "Check-in reminder (24h before)" row `prisma/seed-quick-replies.ts` creates) still has the
+  OLD number baked into its stored `bodyTemplate` — the seed's `findFirst`-then-skip guard
+  means re-running it will NOT update an existing row. Any such row must be hand-edited in
+  admin **Messages > Quick Replies**.
+- `src/lib/__tests__/local-business-schema.test.ts` and `src/lib/haven/__tests__/masking.test.ts`
+  (sample numbers only — `maskPii()`'s PH-phone-shape matching behavior is unchanged) were
+  updated to the new number in the same change.
+- `docs/HIL Website Technical Specification.md` and the SEO/Blog specs did not hardcode the
+  number in prose and needed no edit; `docs/HIL_COMPLETION_LOG.md` gained a new dated entry
+  rather than an edit to its historical 2026-10-10 entry.
+
+### Supersedes
+None — this is a content/data update, not an architecture change. The number stored in
+`BUSINESS_PHONE`/`CONTACT_PHONE` as of DEC-056 is `+639665224975`.

@@ -8,6 +8,13 @@ const prisma = new PrismaClient();
 //
 // Run once after deploying the messaging system:
 //   npx ts-node --compiler-options '{"module":"CommonJS"}' prisma/seed-quick-replies.ts
+//
+// NOTE (2027-01-02 phone number switch): this seed only CREATEs the "Check-in
+// reminder" row when it doesn't already exist — `main()` skips the create (and
+// its phone number) if a row with this name is already in the database. If
+// that reminder was seeded before the customer-service number changed, the
+// DB copy still has the old number and must be edited by hand in admin
+// Messages > Quick Replies; re-running this script will not update it.
 
 const CHECK_IN_REMINDER = {
   name: "Check-in reminder (24h before)",
@@ -26,7 +33,7 @@ Guests: {{guests}}
 
 If you have any last-minute questions or need assistance before your arrival, please don't hesitate to reach out — we're happy to help:
 📧 customerservice@haveninlipa.com
-📞 +639066554415
+📞 +639665224975
 
 We look forward to seeing you tomorrow. Have a safe journey to Lipa City! 🌿`,
   trigger: "auto" as const,

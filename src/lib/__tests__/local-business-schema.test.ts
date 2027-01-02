@@ -21,8 +21,8 @@ describe("buildLocalBusinessJsonLd", () => {
     });
   });
 
-  it("telephone matches the GBP number exactly (E.164 for +63 906 655 4415)", () => {
-    expect(schema.telephone).toBe("+639066554415");
+  it("telephone matches the public customer-service number exactly (E.164 for +63 966 522 4975)", () => {
+    expect(schema.telephone).toBe("+639665224975");
     expect(schema.telephone).toBe(BUSINESS_PHONE);
     expect(schema.contactPoint.telephone).toBe(BUSINESS_PHONE);
   });

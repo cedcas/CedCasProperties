@@ -63,7 +63,7 @@ export default function TermsPage() {
                 <li><strong>3 to 7 days before check-in</strong> — 50% refund of the total booking amount.</li>
                 <li><strong>Less than 3 days before check-in</strong> — no refund.</li>
                 <li><strong>No-shows</strong> — no refund.</li>
-                <li>To cancel a booking, please contact us at <a href="mailto:customerservice@haveninlipa.com" className="text-forest underline">customerservice@haveninlipa.com</a> or call <a href="tel:+639066554415" className="text-forest underline">+63 906 655 4415</a>.</li>
+                <li>To cancel a booking, please contact us at <a href="mailto:customerservice@haveninlipa.com" className="text-forest underline">customerservice@haveninlipa.com</a> or call <a href="tel:+639665224975" className="text-forest underline">+63 966 522 4975</a>.</li>
               </ul>
             </section>
 
@@ -114,7 +114,7 @@ export default function TermsPage() {
                 </p>
                 <p>
                   <i className="fa-solid fa-phone text-forest mr-2 text-[13px]" />
-                  <a href="tel:+639066554415" className="text-forest underline">+63 906 655 4415</a>
+                  <a href="tel:+639665224975" className="text-forest underline">+63 966 522 4975</a>
                 </p>
               </div>
             </section>

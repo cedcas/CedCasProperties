@@ -149,7 +149,7 @@ export default function PrivacyPage() {
                 </p>
                 <p>
                   <i className="fa-solid fa-phone text-forest mr-2 text-[13px]" />
-                  <a href="tel:+639066554415" className="text-forest underline">+63 906 655 4415</a>
+                  <a href="tel:+639665224975" className="text-forest underline">+63 966 522 4975</a>
                 </p>
               </div>
             </section>

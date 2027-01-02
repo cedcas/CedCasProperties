@@ -4,6 +4,34 @@
 
 ---
 
+## 2027-01-02 — Public customer-service number switched to +63 966 522 4975; "Phone / WhatsApp" → "Call / Text" (DEC-056)
+
+Area: Website / Content
+
+Status: Built and tested on `content/switch-public-phone-010227` (from `origin/dev`), committed locally, not pushed, no PR.
+
+### Outcome
+Cedric replaced HIL's public customer-service number. Every guest-facing and server-side copy of the retired number (`0906 655 4415` / `+63 906 655 4415` / `+639066554415`) is replaced with the new number (`0966 522 4975` / `+63 966 522 4975` / `+639665224975`), preserving each location's existing format: `Footer.tsx`, `ContactForm.tsx`, `about/page.tsx`, `privacy/page.tsx`, `terms/page.tsx`, `faqs.ts` (feeds Haven chat), `local-business-schema.ts` (`BUSINESS_PHONE`), `property-schema.ts` (`CONTACT_PHONE`), the booking-notification email templates (`api/bookings/route.ts`, `api/admin/bookings/[id]/route.ts`, `booking-request-emails.ts`), and `prisma/seed-quick-replies.ts`'s check-in reminder template. The "Phone / WhatsApp" label (ContactForm, About) is changed to "Call / Text" — WhatsApp reachability on the new number isn't confirmed yet.
+
+The old number remains live and monitored during the transition; nothing was disabled. The Google Business Profile listing itself is an external system and was not updated (Owner-only action) — flagged in a code comment in `local-business-schema.ts` and in DEC-056. Any `QuickReply` row already seeded in the database before this change (e.g. the check-in reminder) still has the old number baked into its stored `bodyTemplate`, because `prisma/seed-quick-replies.ts` skips the create when a row with that name already exists — such a row must be hand-edited in admin **Messages > Quick Replies**. Historical references left untouched on purpose: `docs/HIL_COMPLETION_LOG.md`'s own pre-existing 2026-10-10 entry, `content/seo/runs/**` artifacts, and the 2026-10-10 GBP-alignment comment in `local-business-schema.ts`.
+
+**Follow-up, same day (`fix/haven-public-phone-010227`, from `origin/dev`): Haven chat didn't reliably give out the new number.** Live-tested on `dev.haveninlipa.com` after the switch above: "How do I cancel?"/"Paano mag-cancel?" correctly returned the new number (routed through `get_faq`'s cancellation-policy answer, which already carried it), but a direct "What's your phone number?"/"Ano ang number ninyo?" got Haven refusing ("I don't have a phone number to give out") or deflecting to Messenger only — the system prompt had no owner-approved fact telling Haven it's allowed to state the public number directly, so the model fell back to its own PII-style caution and, in the Tagalog case, also left a stray unbalanced `**` in the reply (rendered literally by `renderMarkdownBold`, since the reply text is never asterisk-balance-checked). Root cause investigated and ruled out as a specific regex/post-process bug (`maskPii`'s phone masking only runs on the stored transcript, never the live reply; no existing post-process step touches phone-shaped digit runs in the outgoing reply) — it's the model improvising, absent any explicit instruction, when asked this question directly.
+
+Fixed by adding a new owner-approved fact to `buildOwnerFactsPrompt()` (`src/lib/haven/owner-facts.ts`), the same "state this directly, it's not a tool-only number" pattern already used for capacity/hourly-fee/quiet-hours: whenever a guest directly asks for the phone/contact number, in English, Tagalog, or Batangueño, Haven now states `+63 966 522 4975` (local `0966 522 4975`) plainly and immediately, as plain text only (never bolded or linked — closes the formatting-glitch path), never offers/mentions WhatsApp on it (not yet confirmed per DEC-056), and never states the retired number. The large-group (24+) and kids/babies Messenger-handoff rules are unaffected — the phone-number answer doesn't replace either handoff when both apply in the same message. New constants `BUSINESS_PHONE_INTL`/`BUSINESS_PHONE_LOCAL` are derived from the existing `BUSINESS_PHONE` (`local-business-schema.ts`) E.164 constant rather than a third hardcoded literal, so the prompt text can't drift from the footer/FAQ/JSON-LD number.
+
+### Material Changes
+- `src/components/layout/Footer.tsx`, `src/components/sections/ContactForm.tsx`, `src/app/about/page.tsx`, `src/app/privacy/page.tsx`, `src/app/terms/page.tsx`, `src/lib/faqs.ts`.
+- `src/lib/local-business-schema.ts` (`BUSINESS_PHONE`, updated header comment), `src/lib/property-schema.ts` (`CONTACT_PHONE`).
+- `src/app/api/bookings/route.ts`, `src/app/api/admin/bookings/[id]/route.ts`, `src/lib/booking-request-emails.ts`, `prisma/seed-quick-replies.ts` (number + a new note on the seed's skip-if-exists behavior).
+- Tests updated: `src/lib/__tests__/local-business-schema.test.ts`, `src/lib/haven/__tests__/masking.test.ts` (sample numbers only — `maskPii()`'s matching behavior unchanged).
+- Follow-up: `src/lib/haven/owner-facts.ts` (`BUSINESS_PHONE_INTL`/`BUSINESS_PHONE_LOCAL`, new phone-number owner fact), `src/lib/haven/__tests__/owner-facts.test.ts` (+5 tests). No change to `post-process.ts`, `system-prompt.ts`, `faqs.ts`, or any masking/privacy guard.
+- No migration, no schema/DB change, no deploy. `npx tsc --noEmit` clean; `npx eslint` clean; targeted `vitest run` clean (the phone-switch commit's own suites, plus `owner-facts.test.ts` 282/282 and the full `src/lib/haven` directory 2499/2505 — the 6 failures, all in `chat-service.test.ts`, are pre-existing and unrelated ("Libre"/English-leak assertions), confirmed present on this branch before this follow-up's changes too).
+
+### References
+See [DEC-056](HIL_DECISIONS.md) for the full writeup.
+
+---
+
 ## 2027-01-01 — Payroll backfill write-ordering fix, automatic Airbnb-email name backfill, Guest Stays pagination (DEC-053)
 
 Area: Website/Application (UGSR registry, Airbnb email enrichment, admin reporting, admin UI)

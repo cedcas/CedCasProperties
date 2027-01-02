@@ -89,7 +89,7 @@ const p = (html: string) => `<p style="font-size:14px;color:#444;line-height:1.7
 const GUEST_CONTACT = `
   <div style="font-size:14px;color:#444">
     📧 <a href="mailto:customerservice@haveninlipa.com" style="color:#335238">customerservice@haveninlipa.com</a><br/>
-    📞 +639066554415
+    📞 +639665224975
   </div>
   <div style="margin-top:28px;padding-top:20px;border-top:1px solid #e5e5e5;font-size:12px;color:#999;text-align:center">
     HavenInLipa — Stay in Style, Live in Comfort.<br/>
