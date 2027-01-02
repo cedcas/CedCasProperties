@@ -72,7 +72,10 @@ export default function ContactForm() {
             <div className="bg-white rounded-[20px] p-9 shadow-[0_4px_24px_rgba(44,44,44,.08)] border border-black/[.04] h-full flex flex-col gap-7">
               {[
                 { icon: "fa-location-dot", title: "Our Location", content: <>Lipa City, Batangas<br />Philippines</> },
-                { icon: "fa-phone", title: "Call / Text", content: <a href="tel:+639665224975" className="hover:text-forest transition-colors">+63 966 522 4975</a> },
+                { icon: "fa-phone", title: "Call / Text", content: <>
+                  <a href="tel:+639665224975" className="hover:text-forest transition-colors">+63 966 522 4975</a>
+                  <div className="text-charcoal/40 text-[12px] mt-0.5">Calls 8 AM–5 PM (PH time)</div>
+                </> },
                 { icon: "fa-envelope", title: "Email", content: <a href="mailto:customerservice@haveninlipa.com" className="hover:text-forest transition-colors break-all">customerservice@haveninlipa.com</a> },
               ].map((item, i) => (
                 <div key={item.title}>

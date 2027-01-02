@@ -82,6 +82,7 @@ import {
   fixCheckoutElevenAmClaims,
   fixB34CheckIn3pmClaims,
   fixEarlyLateHourlyFeeClaims,
+  fixCallAnytimeClaims,
 } from "./owner-facts";
 import {
   isWifiOrAccessRequest,
@@ -581,7 +582,10 @@ async function runToolLoop(body: ChatRequestBody, now: Date): Promise<ToolLoopRe
   // reach the guest. Scoped so a correct ₱300/₱400 extra-guest-per-night statement is
   // untouched (see owner-facts.ts).
   const earlyLateFeeFixed = fixEarlyLateHourlyFeeClaims(b34CheckInFixed, lang, guestMessages);
-  const dadalawFixed = fixDadalawPhrasing(earlyLateFeeFixed, lang);
+  // Owner correction (2027-01-02, DEC-057): calls are answered 8 AM-5 PM Philippine time
+  // only — never let a "call anytime"/"anumang oras" claim reach the guest.
+  const callHoursFixed = fixCallAnytimeClaims(earlyLateFeeFixed, lang, guestMessages);
+  const dadalawFixed = fixDadalawPhrasing(callHoursFixed, lang);
   // Owner incident (2026-11-13): swap the roundabout "Tinitingnan ko muna kung ilan tao
   // kayo" filler for a direct guest-count ask, and the informal "mo" pronoun ("ang dating
   // mo") for the respectful "ninyo" register Haven otherwise keeps throughout.
