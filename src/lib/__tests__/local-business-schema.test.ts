@@ -27,6 +27,10 @@ describe("buildLocalBusinessJsonLd", () => {
     expect(schema.contactPoint.telephone).toBe(BUSINESS_PHONE);
   });
 
+  it("contactPoint.hoursAvailable matches the confirmed call hours, not round-the-clock (DEC-057)", () => {
+    expect(schema.contactPoint.hoursAvailable).toBe("Mo-Su 08:00-17:00");
+  });
+
   it("sameAs includes the owner-approved social profiles (Facebook, Instagram, TikTok, YouTube)", () => {
     expect(schema.sameAs).toEqual(expect.arrayContaining([
       "https://www.facebook.com/haveninlipa",

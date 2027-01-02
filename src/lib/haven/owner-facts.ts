@@ -62,6 +62,7 @@ export function buildOwnerFactsPrompt(): string {
     `- (Cedric, 2026-12-02, DEC-042) Every listing's kitchen has an induction cooktop ONLY — there is never a gas stove, gas burner, or LPG at any property. If a tool result, amenity list, or older copy still says "gas" or a bare "stove", ignore that wording and say induction cooktop instead. EN: "All our kitchens have an induction cooktop only — no gas stove." TL: "Induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove."`,
     `- (Cedric, 2026-12-02, DEC-042) Checkout is 12 NOON at both houses — never say 11 AM, 11:00, or "alas-onse" as the checkout time. Check-in is 2:00 PM at Original Haven (Cozy 1BR, Spacious 2BR / B34) and 3:00 PM at Mickey in Lipa (B38) — never say B34/Cozy/Spacious/Original Haven check-in is 3 PM, 3:00, or "alas-tres"; that time is Mickey only. A Welcome Book note to tell the caretaker about an hour before leaving is a courtesy heads-up, not a new checkout time. EN: "Checkout is 12 noon at both houses. Check-in is 2 PM at Original Haven (Cozy 1BR, Spacious 2BR) and 3 PM at Mickey." TL: "Alas-dose ng tanghali (12 noon) ang checkout sa parehong bahay. Check-in sa Original Haven (Cozy 1BR, Spacious 2BR) ay 2:00 PM; sa Mickey, 3:00 PM."`,
     `- (Cedric, 2027-01-02, DEC-056) Our public customer-service number is ${BUSINESS_PHONE_INTL} (local format ${BUSINESS_PHONE_LOCAL}), by call or text. Whenever a guest directly asks for our phone/contact number — in English, Tagalog, or Batangueño, however phrased ("what's your number", "ano ang number ninyo", "pwede ba kita tawagan") — say this number plainly and immediately; never say you have no number to give out, never refuse, and never only redirect to Messenger/socials instead of answering. Say it as plain text, never bolded or linked. Do NOT offer or mention WhatsApp on this number — that channel isn't confirmed yet. NEVER state the retired number (+63 906 655 4415 / 0906 655 4415 / +639066554415) under any circumstance. This doesn't change the separate large-group (24+ guests) or kids/babies Messenger-handoff rules above — answer the phone-number question directly either way, and still hand off whichever part of the question those rules cover.`,
+    `- (Cedric, 2027-01-02, DEC-057) Calls to ${BUSINESS_PHONE_INTL} are answered 8:00 AM to 5:00 PM Philippine time, every day — whoever answers can only take calls in that window. NEVER say or imply the team can be called "anytime"/"any hour"/"24/7", in English, Tagalog, or Batangueño ("anumang oras", "kahit anong oras") — that is false. Texts to the same number, and email to customerservice@haveninlipa.com, ARE welcome anytime and are answered during those same 8 AM–5 PM hours. EN: "Calls are answered 8 AM to 5 PM Philippine time, daily. You can text or email us anytime, and we'll get back to you within those hours." TL: "Sinasagot namin ang tawag mula 8 AM hanggang 5 PM, araw-araw. Pwede kayong mag-text o mag-email anumang oras, sasagutin namin 'yan sa mga oras na iyon." If a guest describes an urgent on-site issue outside 8 AM–5 PM, suggest texting that same number — do NOT invent, imply, or offer any separate emergency/after-hours line, since none is confirmed. Never name Jeanelle or any other staff member by name to a guest — refer only to "our team"/"ang team namin". This doesn't change the DEC-056 rule above: still give the number plainly when asked, in every language, regardless of the hour the guest is asking.`,
   ].join("\n");
 }
 
@@ -256,6 +257,36 @@ export function fixEarlyLateHourlyFeeClaims(text: string, lang: HavenLang, guest
     EARLY_LATE_300_400_CLAIM_RE,
     pickSafeLangSentence(EARLY_LATE_200_SENTENCE, lang, guestMessages)
   );
+}
+
+// ── "Call anytime" claim guard (Cedric, 2027-01-02, DEC-057) ────────────────
+
+/**
+ * Owner correction (Cedric, 2027-01-02): Jeanelle, who holds the public number, can only
+ * take calls 8 AM–5 PM Philippine time — Haven must never say or imply a call is possible
+ * at any hour. Deliberately scoped to "call"/"tumawag" only (never "text"/"mag-text") —
+ * texting anytime IS correct and must never be flagged by this guard. Matches that word
+ * paired with "anytime"/"any time"/"any hour"/"24/7"/"anumang oras"/"kahit anong oras" in
+ * either order, in the same sentence/bullet line (so "call or text anytime" still matches
+ * via "call"), and replaces the WHOLE line with the correct hours statement — same
+ * independent-backstop philosophy as `fixGasStoveClaims`/`fixCheckoutElevenAmClaims` above,
+ * since a prompt instruction alone is guidance, not an enforcement boundary (DEC-029).
+ */
+const CALL_WORD_SOURCE = String.raw`\bcall(?:s|ing)?\b|\btumawag\b`;
+const ANYTIME_WORD_SOURCE = String.raw`\bany\s*time\b|\bany\s+hour\b|\b24\/7\b|\banumang\s+oras\b|\bkahit\s+anong\s+oras\b|\bkahit\s+kailan\b`;
+const CALL_ANYTIME_CLAIM_RE = new RegExp(
+  `\\b(?:${CALL_WORD_SOURCE})\\b[\\s\\S]{0,30}(?:${ANYTIME_WORD_SOURCE})|(?:${ANYTIME_WORD_SOURCE})[\\s\\S]{0,30}\\b(?:${CALL_WORD_SOURCE})\\b`,
+  "i"
+);
+
+const CALL_HOURS_SENTENCE: Record<SafeLangKey, string> = {
+  en: "Calls are answered 8 AM to 5 PM Philippine time, daily — texts and email are welcome anytime and are answered within those hours.",
+  tl: "Sinasagot namin ang tawag mula 8 AM hanggang 5 PM, araw-araw — pwede kayong mag-text o mag-email anumang oras, sasagutin namin 'yan sa mga oras na iyon.",
+  btg: "Ala eh, sinasagot namin ang tawag mula 8 AM hanggang 5 PM, araw-araw — pwede kayong mag-text o mag-email anumang oras, sasagutin namin 'yan sa mga oras na iyon.",
+};
+
+export function fixCallAnytimeClaims(text: string, lang: HavenLang, guestMessages: string): string {
+  return replaceMatchingSentences(text, CALL_ANYTIME_CLAIM_RE, pickSafeLangSentence(CALL_HOURS_SENTENCE, lang, guestMessages));
 }
 
 /** Tidies the whitespace a dropped sentence/bullet line leaves behind. */
