@@ -4128,3 +4128,81 @@ claim changes) — "Call / Text" describes only what's confirmed.
 ### Supersedes
 None — this is a content/data update, not an architecture change. The number stored in
 `BUSINESS_PHONE`/`CONTACT_PHONE` as of DEC-056 is `+639665224975`.
+
+## DEC-057 — Public customer-service number has confirmed call hours (8 AM–5 PM PH time, daily); texts/email remain anytime
+
+Date: 2027-01-02
+Status: Active
+Area: Website | Haven AI Chat | Content | Cross-Workstream
+
+### Decision
+Cedric confirmed that Jeanelle, who holds HIL's public number (`+63 966 522 4975` /
+`0966 522 4975`, DEC-056), can only take calls **8:00 AM–5:00 PM Philippine time, daily**.
+Every guest-facing surface that states or implies call availability now reflects this:
+
+- **Haven chat** (`src/lib/haven/owner-facts.ts`): a new dated fact bullet states the call
+  hours directly (English and Tagalog sentences given verbatim) and instructs Haven to
+  NEVER say or imply calls are possible "anytime"/"24/7"/"anumang oras"/"kahit anong oras",
+  in any language. Texts to the same number and email to
+  `customerservice@haveninlipa.com` remain welcome anytime and are answered within those
+  same hours — this is unchanged and still stated. For an urgent on-site issue outside
+  8 AM–5 PM, Haven suggests texting the same number; it must never invent, imply, or offer
+  a separate emergency/after-hours line, since none is confirmed to exist. Haven still
+  gives the number plainly when asked (DEC-056, unchanged), and still never names Jeanelle
+  or any other staff member to a guest — public wording refers only to "our team"/"ang team
+  namin". A new independent post-generation guard, `fixCallAnytimeClaims()`
+  (`owner-facts.ts`, wired into `chat-service.ts`'s post-process pipeline right after
+  `fixEarlyLateHourlyFeeClaims()`), rewrites a hallucinated "call anytime"/"tumawag anumang
+  oras" claim to the correct hours sentence — same independent-backstop philosophy as the
+  existing `fixGasStoveClaims()`/`fixCheckoutElevenAmClaims()` guards (DEC-042), since a
+  prompt instruction alone is guidance, not an enforcement boundary (DEC-029). Deliberately
+  scoped to "call"/"tumawag" only — "text anytime"/"mag-text anumang oras" is correct and
+  never flagged.
+- **Site copy**: `src/components/layout/Footer.tsx`, `src/components/sections/
+  ContactForm.tsx`, and `src/app/about/page.tsx` each gained a brief "Calls 8 AM–5 PM (PH
+  time)" note next to the existing "Call / Text" number/link — the `tel:+639665224975`
+  link and "Call / Text" label are unchanged. `src/lib/faqs.ts`'s cancellation FAQ and
+  "How can I contact Haven in Lipa before booking?" FAQ each gained the same hours note
+  inline, plus "texts and email welcome anytime".
+- **`LocalBusiness` JSON-LD** (`src/lib/local-business-schema.ts`): `contactPoint.
+  hoursAvailable` narrowed from `Mo-Su 00:00-23:59` (an overclaim of round-the-clock phone
+  support) to `Mo-Su 08:00-17:00`, matching the confirmed call hours. The business-level
+  `openingHours` field (guest stays themselves, not this contact point) is untouched — a
+  short-term rental's own "open" hours aren't governed by when its phone line is staffed.
+  `src/lib/property-schema.ts`'s per-property `VacationRental` JSON-LD carries no
+  `contactPoint`/hours field at all, so nothing there needed or received an hours claim.
+- **Booking emails and quick-reply seed**: the shared `GUEST_CONTACT` block in
+  `src/lib/booking-request-emails.ts`, both inline contact blocks in `src/app/api/
+  bookings/route.ts` (guest confirmation + booker acknowledgment), the confirmation email
+  in `src/app/api/admin/bookings/[id]/route.ts`, and the check-in-reminder template in
+  `prisma/seed-quick-replies.ts` each gained the same brief "Calls 8 AM–5 PM (PH time);
+  texts and email welcome anytime." line next to the phone number.
+
+### Reason
+Telling a guest they can "call or text anytime" when calls are genuinely only answered
+8 AM–5 PM is a guest-facing claim this repo can no longer back — a guest calling at, say,
+11 PM Manila time would get no answer despite what Haven or the site told them. Texting and
+emailing really are unrestricted by time (the reply just waits for business hours), so
+only the call-specific claim needed correcting, not the broader "reach us" promise.
+
+### Implications
+- Any **existing** `QuickReply` row seeded before this change (e.g. the "Check-in reminder
+  (24h before)" row `prisma/seed-quick-replies.ts` creates) still has the OLD template with
+  no hours note in its stored `bodyTemplate` — the seed's `findFirst`-then-skip guard means
+  re-running it will NOT update an existing row. Any such row must be hand-edited in admin
+  **Messages > Quick Replies** — same caveat already documented for DEC-056's phone-number
+  switch, now also covering this hours note.
+- No WhatsApp claim is added or implied anywhere by this change (DEC-056's "WhatsApp isn't
+  confirmed" position is unchanged); no new emergency/after-hours line is invented anywhere.
+- `src/lib/haven/__tests__/owner-facts.test.ts` gained tests for the new DEC-057 prompt
+  bullet and `fixCallAnytimeClaims()`; `src/lib/__tests__/local-business-schema.test.ts`
+  gained a test for the narrowed `hoursAvailable`. The six pre-existing, unrelated
+  `chat-service.test.ts` failures (the "Libre"/"Bakante" Tagalog-wording tests, a known
+  gap predating this change) were left as found.
+- `docs/HIL Website Technical Specification.md`'s `owner-facts.ts` bullet list gained a
+  short addition documenting the new fact bullet and `fixCallAnytimeClaims()`, following
+  the same precedent as its existing DEC-042/DEC-043 additions; its `> Last updated:` stamp
+  was refreshed. `docs/HIL_COMPLETION_LOG.md` gained a new dated entry.
+
+### Supersedes
+None — this is a content/data update refining DEC-056, not an architecture change.

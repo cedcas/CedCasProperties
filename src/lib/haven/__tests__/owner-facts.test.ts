@@ -19,6 +19,7 @@ import {
   fixCheckoutElevenAmClaims,
   fixB34CheckIn3pmClaims,
   fixEarlyLateHourlyFeeClaims,
+  fixCallAnytimeClaims,
 } from "../owner-facts";
 import { MESSENGER_HREF, type ToolExchange } from "../post-process";
 
@@ -142,6 +143,26 @@ describe("buildOwnerFactsPrompt", () => {
   it("derives the displayed numbers from BUSINESS_PHONE so they can't drift", () => {
     expect(BUSINESS_PHONE_INTL).toBe("+63 966 522 4975");
     expect(BUSINESS_PHONE_LOCAL).toBe("0966 522 4975");
+  });
+
+  it("states calls are answered 8 AM-5 PM Philippine time and bans 'anytime' call claims (DEC-057)", () => {
+    expect(prompt).toMatch(/8:00 AM to 5:00 PM Philippine time/);
+    expect(prompt).toMatch(/NEVER say or imply the team can be called "anytime"/);
+    expect(prompt).toMatch(/anumang oras/);
+    expect(prompt).toMatch(/DEC-057/);
+  });
+
+  it("says texts and email are welcome anytime, answered within call hours (DEC-057)", () => {
+    expect(prompt).toMatch(/Texts to the same number, and email to customerservice@haveninlipa\.com, ARE welcome anytime/);
+  });
+
+  it("suggests texting for an urgent after-hours issue, never an invented emergency line (DEC-057)", () => {
+    expect(prompt).toMatch(/suggest texting that same number/i);
+    expect(prompt).toMatch(/do NOT invent, imply, or offer any separate emergency\/after-hours line/i);
+  });
+
+  it("never names Jeanelle or any other staff member to a guest (DEC-057)", () => {
+    expect(prompt).toMatch(/Never name Jeanelle or any other staff member/i);
   });
 });
 
@@ -592,5 +613,42 @@ describe("fixEarlyLateHourlyFeeClaims (Cedric, 2026-12-03, DEC-043)", () => {
   it("leaves a reply with no 300/400 hourly-fee claim untouched", () => {
     const input = "Check-in is 2:00 PM and checkout is 12 noon.";
     expect(fixEarlyLateHourlyFeeClaims(input, "en", "")).toBe(input);
+  });
+});
+
+describe("fixCallAnytimeClaims (Cedric, 2027-01-02, DEC-057)", () => {
+  it("replaces an English 'call anytime' claim with the call-hours fact", () => {
+    const result = fixCallAnytimeClaims("You can call us anytime.", "en", "When can I call you?");
+    expect(result).not.toMatch(/call us anytime/i);
+    expect(result).toBe(
+      "Calls are answered 8 AM to 5 PM Philippine time, daily — texts and email are welcome anytime and are answered within those hours."
+    );
+  });
+
+  it("replaces a Tagalog 'tumawag anumang oras' claim with the Tagalog call-hours fact", () => {
+    const result = fixCallAnytimeClaims("Pwede kayong tumawag anumang oras.", "tl", "Kailan pwede tumawag?");
+    expect(result).not.toMatch(/tumawag anumang oras/);
+    expect(result).toContain("Sinasagot namin ang tawag mula 8 AM hanggang 5 PM");
+  });
+
+  it("returns the Batangueño-flavored sentence for lang 'btg'", () => {
+    const result = fixCallAnytimeClaims("Pwede kayong tumawag kahit anong oras.", "btg", "Kailan pwede tumawag?");
+    expect(result).toContain("Ala eh, sinasagot namin ang tawag mula 8 AM hanggang 5 PM");
+  });
+
+  it("leaves a correct call-hours statement untouched", () => {
+    const input =
+      "Calls are answered 8 AM to 5 PM Philippine time, daily — texts and email are welcome anytime and are answered within those hours.";
+    expect(fixCallAnytimeClaims(input, "en", "")).toBe(input);
+  });
+
+  it("does not misfire on 'text anytime' alone with no call claim nearby", () => {
+    const input = "You can text or email us anytime, and we'll reply within business hours.";
+    expect(fixCallAnytimeClaims(input, "en", "")).toBe(input);
+  });
+
+  it("leaves a reply with no call-hours claim at all untouched", () => {
+    const input = "Our number is +63 966 522 4975.";
+    expect(fixCallAnytimeClaims(input, "en", "")).toBe(input);
   });
 });

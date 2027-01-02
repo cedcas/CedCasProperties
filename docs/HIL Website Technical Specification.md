@@ -1,6 +1,11 @@
 # Haven in Lipa — Website Technical Specification
 
-> **Last updated:** 2027-01-02 (Resend and the generic inbound Airbnb-email endpoint
+> **Last updated:** 2027-01-02 (Customer-service call hours added — Jeanelle, who holds the
+> public number (DEC-056), can only take calls 8 AM–5 PM Philippine time; `owner-facts.ts`
+> gained a dated DEC-057 fact bullet plus a new `fixCallAnytimeClaims()` post-process guard,
+> wired into `chat-service.ts` right after `fixEarlyLateHourlyFeeClaims()`; see
+> [DEC-057](HIL_DECISIONS.md); branch `content/call-hours-010227`, committed locally, not
+> pushed, no PR). Prior: 2027-01-02 (Resend and the generic inbound Airbnb-email endpoint
 > retired in favor of the Hostinger native mailbox webhook — the Owner decommissioned the
 > Resend inbound setup and `POST /api/webhooks/airbnb-email` (generic + Resend branches)
 > outside and inside this repo; the "Inbound Webhooks" subsection below now describes only
@@ -2725,7 +2730,16 @@ buttons and "Talk to a Human" link are unaffected either way.
   B34-attributed 3 PM check-in claim to the correct fact (never touching a correct Mickey 3
   PM check-in), wired into `chat-service.ts`'s post-process pipeline right after
   `removeKidsFreeClaims()`. See also the new `src/lib/kitchen-checkin-sanitizer.ts` module
-  under `tools.ts` below, which fixes the same stale DB copy at the tool-result layer.
+  under `tools.ts` below, which fixes the same stale DB copy at the tool-result layer. A
+  dated addition *(added 2027-01-02, DEC-057)* states that calls to the public number
+  (DEC-056) are answered 8 AM–5 PM Philippine time, daily — never "anytime"/"24/7"/"anumang
+  oras" in any language — while texts to the same number and email remain welcome anytime
+  and are answered within those hours; for an urgent after-hours issue Haven suggests
+  texting, never an invented emergency line, and never names Jeanelle or any staff member
+  to a guest. Independent enforcement: `fixCallAnytimeClaims()` rewrites a hallucinated
+  "call anytime"/"tumawag anumang oras" claim to the correct hours sentence, wired into
+  `chat-service.ts`'s pipeline right after `fixEarlyLateHourlyFeeClaims()` — deliberately
+  scoped to "call"/"tumawag" only, so a correct "text anytime" claim is never touched.
 - `tools.ts` — zod-validated, read-only tools, each calling an **existing** service, never
   computing a price or availability decision itself: `list_properties`
   (`getPublicListings`, never `airbnbIcsUrl`), `get_property_details`

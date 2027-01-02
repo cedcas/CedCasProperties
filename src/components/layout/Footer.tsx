@@ -187,9 +187,12 @@ export default async function Footer() {
                 <i className="fa-solid fa-location-dot text-[#FF5371] text-[14px] mt-0.5 flex-shrink-0" />
                 <span>Lipa City, Batangas<br />Philippines</span>
               </div>
-              <div className="flex gap-3 items-center">
-                <i className="fa-solid fa-phone text-[#FF5371] text-[14px] flex-shrink-0" />
-                <a href="tel:+639665224975" className="hover:text-[#FF5371] transition-colors">+63 966 522 4975</a>
+              <div className="flex gap-3 items-start">
+                <i className="fa-solid fa-phone text-[#FF5371] text-[14px] mt-0.5 flex-shrink-0" />
+                <span className="flex flex-col">
+                  <a href="tel:+639665224975" className="hover:text-[#FF5371] transition-colors">+63 966 522 4975</a>
+                  <span className="text-[11.5px] text-white/45">Calls 8 AM–5 PM (PH time)</span>
+                </span>
               </div>
               <div className="flex gap-3 items-center">
                 <i className="fa-solid fa-envelope text-[#FF5371] text-[14px] flex-shrink-0" />

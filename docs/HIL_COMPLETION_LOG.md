@@ -4,6 +4,37 @@
 
 ---
 
+## 2027-01-02 — Customer-service call hours added: Haven chat, site, booking emails, quick-reply seed (DEC-057)
+
+Area: Website / Haven AI Chat / Content
+
+Status: Built and tested on `content/call-hours-010227` (from `main`), committed locally, not pushed, no PR.
+
+### Outcome
+Cedric confirmed Jeanelle, who holds HIL's public number (`+63 966 522 4975`, DEC-056), can only take calls **8 AM–5 PM Philippine time, daily** — Haven and the site previously implied round-the-clock phone reachability via the "Call / Text" label and a 24/7 `contactPoint.hoursAvailable` claim. Fixed across every layer that states or implies call availability, without touching the number itself, the "Call / Text" label, or the `tel:+639665224975` links.
+
+**Haven chat** (`src/lib/haven/owner-facts.ts`): a new dated fact bullet (DEC-057) states the confirmed hours directly in English and Tagalog, bans saying or implying calls are possible "anytime"/"24/7"/"anumang oras"/"kahit anong oras" in any language, confirms texts/email remain welcome anytime and are answered within those hours, tells Haven to suggest texting (never invent an emergency line) for an urgent after-hours issue, and to never name Jeanelle or any staff member publicly. A new independent post-generation guard, `fixCallAnytimeClaims()`, wired into `chat-service.ts` right after `fixEarlyLateHourlyFeeClaims()`, rewrites a hallucinated "call anytime" claim to the correct hours sentence — same backstop pattern as the existing `fixGasStoveClaims()`/`fixCheckoutElevenAmClaims()` guards — deliberately scoped to "call"/"tumawag" only so a correct "text anytime" claim is never touched.
+
+**Site copy**: `Footer.tsx`, `ContactForm.tsx`, and `about/page.tsx` each gained a brief "Calls 8 AM–5 PM (PH time)" note next to the existing Call/Text number. `faqs.ts`'s cancellation and "how can I contact" FAQs gained the same note inline, plus "texts and email welcome anytime."
+
+**`LocalBusiness` JSON-LD** (`local-business-schema.ts`): `contactPoint.hoursAvailable` narrowed from `Mo-Su 00:00-23:59` to `Mo-Su 08:00-17:00` to match the confirmed call hours; the business-level `openingHours` field (unrelated to the phone line) is untouched. `property-schema.ts`'s per-property JSON-LD has no `contactPoint`/hours field, so nothing there needed a change.
+
+**Booking emails and quick-reply seed**: the shared `GUEST_CONTACT` block (`booking-request-emails.ts`), both guest-facing contact blocks in `api/bookings/route.ts`, the confirmation email in `api/admin/bookings/[id]/route.ts`, and the check-in-reminder template in `prisma/seed-quick-replies.ts` each gained the same brief hours note next to the phone number.
+
+### Material Changes
+- `src/lib/haven/owner-facts.ts` (new DEC-057 fact bullet, `fixCallAnytimeClaims()`), `src/lib/haven/chat-service.ts` (wired into the post-process pipeline).
+- `src/components/layout/Footer.tsx`, `src/components/sections/ContactForm.tsx`, `src/app/about/page.tsx`, `src/lib/faqs.ts`.
+- `src/lib/local-business-schema.ts` (`contactPoint.hoursAvailable`, updated header comment).
+- `src/app/api/bookings/route.ts`, `src/app/api/admin/bookings/[id]/route.ts`, `src/lib/booking-request-emails.ts`, `prisma/seed-quick-replies.ts` (hours note + an extended comment on the seed's skip-if-exists caveat, now also covering this note).
+- Tests: `src/lib/haven/__tests__/owner-facts.test.ts` (+10 tests), `src/lib/__tests__/local-business-schema.test.ts` (+1 test).
+- `docs/HIL Website Technical Specification.md`'s `owner-facts.ts` bullet gained a short addition (same precedent as its DEC-042/043 additions); stamp refreshed.
+- No migration, no schema/DB change, no deploy. `npx tsc --noEmit` clean; `npx eslint` clean; full `vitest run` clean (8217/8223 — the same 6 pre-existing `chat-service.test.ts` "Libre"/English-leak failures, unrelated, left as found).
+
+### References
+See [DEC-057](HIL_DECISIONS.md) for the full writeup.
+
+---
+
 ## 2027-01-02 — Public customer-service number switched to +63 966 522 4975; "Phone / WhatsApp" → "Call / Text" (DEC-056)
 
 Area: Website / Content

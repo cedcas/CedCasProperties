@@ -289,7 +289,8 @@ export default async function AboutPage() {
                   <strong>Call / Text:</strong>{" "}
                   <a href="tel:+639665224975" className="text-forest hover:underline">
                     +63 966 522 4975
-                  </a>
+                  </a>{" "}
+                  <span className="text-charcoal/50 text-[13px]">(calls 8 AM–5 PM, PH time)</span>
                 </li>
                 <li>
                   <strong>Messenger:</strong>{" "}

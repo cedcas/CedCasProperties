@@ -21,6 +21,14 @@
  * prose — the live number is already one tap away via `hasMap`/Google
  * Search, so duplicating it here would just be a second, decaying copy.
  *
+ * 2027-01-02 (DEC-057): `contactPoint.hoursAvailable` narrowed from the
+ * previous `Mo-Su 00:00-23:59` to `Mo-Su 08:00-17:00` — calls to this number
+ * are confirmed answered only 8 AM-5 PM Philippine time (Cedric, 2027-01-02);
+ * the old value overclaimed round-the-clock phone support. `openingHours`
+ * above (the business's own operating hours, not this contact point) is
+ * untouched — guest stays themselves aren't time-boxed the way a phone line
+ * is.
+ *
  * `@type` is `LodgingBusiness` (a more specific schema.org subtype of
  * `LocalBusiness`) rather than the previous bare `LocalBusiness` — accurate
  * for a short-term rental operator and still valid wherever a `LocalBusiness`
@@ -86,7 +94,7 @@ export function buildLocalBusinessJsonLd() {
       email: "customerservice@haveninlipa.com",
       contactType: "customer service",
       availableLanguage: ["English", "Filipino"],
-      hoursAvailable: "Mo-Su 00:00-23:59",
+      hoursAvailable: "Mo-Su 08:00-17:00",
     },
     sameAs: [...BUSINESS_SAME_AS],
   };
