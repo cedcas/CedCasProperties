@@ -51,6 +51,12 @@
  *    A transient DNS failure during verification (no signature verified, but one only
  *    failed because of DNS) is surfaced as `temporaryDnsFailure: true` so the route can
  *    503 instead of recording the message untrusted.
+ *  - A `trusted: true` verdict now also carries `dedupeKey` (from
+ *    `airbnb-webhook-dkim.ts`'s `DkimVerifyResult.dedupeKey`, derived from the
+ *    signature's own `b=`/`bh=` tags) — the route must use THIS, never the message's
+ *    Message-ID, as the dedupe identity passed to `processAirbnbSyncMessage`. Message-ID
+ *    is not required to be DKIM-signed (see the DKIM module's header comment), so it is
+ *    never trustworthy as a stable redelivery identity for a webhook-verified message.
  */
 
 import "server-only";
@@ -141,7 +147,7 @@ export function verifyInboundGatewaySecret(headers: HeaderReader, rawBody: Buffe
 }
 
 export type EmailAuthenticityVerdict =
-  | { trusted: true; alignedDomain: string; email: InboundEmailVariant }
+  | { trusted: true; alignedDomain: string; email: InboundEmailVariant; dedupeKey: string }
   | { trusted: false; reason: string; temporaryDnsFailure?: boolean };
 
 /**
@@ -172,8 +178,8 @@ export async function evaluateInboundEmailAuthenticity(
   let temporaryDnsFailure = false;
   for (const candidate of email.candidates) {
     const result = await verifyAirbnbDkimSignature(candidate.raw, { resolveTxt: options.resolveTxt });
-    if (result.verified && result.domain) {
-      return { trusted: true, alignedDomain: result.domain, email: candidate };
+    if (result.verified && result.domain && result.dedupeKey) {
+      return { trusted: true, alignedDomain: result.domain, email: candidate, dedupeKey: result.dedupeKey };
     }
     if (result.reason) lastReason = result.reason;
     if (result.temporaryDnsFailure) temporaryDnsFailure = true;
