@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_TOTAL_CAPACITY,
   OWNER_FACT_ALLOWED_AMOUNTS,
+  BUSINESS_PHONE_INTL,
+  BUSINESS_PHONE_LOCAL,
   buildOwnerFactsPrompt,
   stripBudgetQuestions,
   removeKidsFreeClaims,
@@ -116,6 +118,30 @@ describe("buildOwnerFactsPrompt", () => {
     expect(prompt).toMatch(/Never share a Wi-Fi name\/password/i);
     expect(prompt).toMatch(/door\/gate\/lock\/keybox code/i);
     expect(prompt).toContain(MESSENGER_HREF);
+  });
+
+  it("states the public customer-service number directly and never refuses (DEC-056)", () => {
+    expect(prompt).toContain(BUSINESS_PHONE_INTL);
+    expect(prompt).toContain(BUSINESS_PHONE_LOCAL);
+    expect(prompt).toMatch(/never say you have no number to give out/i);
+    expect(prompt).toMatch(/never refuse/i);
+    expect(prompt).toMatch(/DEC-056/);
+  });
+
+  it("never offers WhatsApp on the new number", () => {
+    expect(prompt).toMatch(/do not offer or mention whatsapp/i);
+  });
+
+  it("never states the retired phone number", () => {
+    expect(prompt).toMatch(/never state the retired number/i);
+    expect(prompt).toContain("+63 906 655 4415");
+    expect(prompt).toContain("0906 655 4415");
+    expect(prompt).toContain("+639066554415");
+  });
+
+  it("derives the displayed numbers from BUSINESS_PHONE so they can't drift", () => {
+    expect(BUSINESS_PHONE_INTL).toBe("+63 966 522 4975");
+    expect(BUSINESS_PHONE_LOCAL).toBe("0966 522 4975");
   });
 });
 

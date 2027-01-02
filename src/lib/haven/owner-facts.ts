@@ -1,8 +1,20 @@
 import "server-only";
 import { HOURLY_FEE_RATE_MICKEY, HOURLY_FEE_RATE_ORIGINAL_HAVEN } from "@/lib/hourly-fee";
 import { CHECK_IN_TIME } from "@/lib/property-house-hours";
+import { BUSINESS_PHONE } from "@/lib/local-business-schema";
 import { MESSENGER_HREF, type LinkButton, type ToolExchange, replaceMatchingSentences, isEnglishContext } from "./post-process";
 import type { HavenLang } from "./system-prompt";
+
+/**
+ * Human-readable forms of the public customer-service number (DEC-056), derived from the
+ * single `BUSINESS_PHONE` E.164 constant so this prompt text can never drift from the
+ * site's own JSON-LD/footer/FAQ number. `BUSINESS_PHONE` is `+63` + 10 digits (`9XXXXXXXXX`),
+ * grouped 3-3-4 to match the display format already used across the site (Footer.tsx,
+ * ContactForm.tsx, about/page.tsx, faqs.ts).
+ */
+const BUSINESS_PHONE_DIGITS = BUSINESS_PHONE.replace(/^\+63/, "");
+export const BUSINESS_PHONE_INTL = `+63 ${BUSINESS_PHONE_DIGITS.slice(0, 3)} ${BUSINESS_PHONE_DIGITS.slice(3, 6)} ${BUSINESS_PHONE_DIGITS.slice(6)}`;
+export const BUSINESS_PHONE_LOCAL = `0${BUSINESS_PHONE_DIGITS.slice(0, 3)} ${BUSINESS_PHONE_DIGITS.slice(3, 6)} ${BUSINESS_PHONE_DIGITS.slice(6)}`;
 
 /**
  * Owner-approved guardrails and facts, confirmed by Cedric (the Owner) on 2026-10-14.
@@ -49,6 +61,7 @@ export function buildOwnerFactsPrompt(): string {
     `- (Cedric, 2026-10-15) Never share a Wi-Fi name/password, or any door/gate/lock/keybox code or other access detail, under any circumstance. For a Wi-Fi question, say the details are posted inside the property. For an access/code question, say the team sends check-in instructions closer to the stay, and point to Messenger (${MESSENGER_HREF}).`,
     `- (Cedric, 2026-12-02, DEC-042) Every listing's kitchen has an induction cooktop ONLY — there is never a gas stove, gas burner, or LPG at any property. If a tool result, amenity list, or older copy still says "gas" or a bare "stove", ignore that wording and say induction cooktop instead. EN: "All our kitchens have an induction cooktop only — no gas stove." TL: "Induction cooktop lang ang lutuan sa lahat ng unit namin — walang gas stove."`,
     `- (Cedric, 2026-12-02, DEC-042) Checkout is 12 NOON at both houses — never say 11 AM, 11:00, or "alas-onse" as the checkout time. Check-in is 2:00 PM at Original Haven (Cozy 1BR, Spacious 2BR / B34) and 3:00 PM at Mickey in Lipa (B38) — never say B34/Cozy/Spacious/Original Haven check-in is 3 PM, 3:00, or "alas-tres"; that time is Mickey only. A Welcome Book note to tell the caretaker about an hour before leaving is a courtesy heads-up, not a new checkout time. EN: "Checkout is 12 noon at both houses. Check-in is 2 PM at Original Haven (Cozy 1BR, Spacious 2BR) and 3 PM at Mickey." TL: "Alas-dose ng tanghali (12 noon) ang checkout sa parehong bahay. Check-in sa Original Haven (Cozy 1BR, Spacious 2BR) ay 2:00 PM; sa Mickey, 3:00 PM."`,
+    `- (Cedric, 2027-01-02, DEC-056) Our public customer-service number is ${BUSINESS_PHONE_INTL} (local format ${BUSINESS_PHONE_LOCAL}), by call or text. Whenever a guest directly asks for our phone/contact number — in English, Tagalog, or Batangueño, however phrased ("what's your number", "ano ang number ninyo", "pwede ba kita tawagan") — say this number plainly and immediately; never say you have no number to give out, never refuse, and never only redirect to Messenger/socials instead of answering. Say it as plain text, never bolded or linked. Do NOT offer or mention WhatsApp on this number — that channel isn't confirmed yet. NEVER state the retired number (+63 906 655 4415 / 0906 655 4415 / +639066554415) under any circumstance. This doesn't change the separate large-group (24+ guests) or kids/babies Messenger-handoff rules above — answer the phone-number question directly either way, and still hand off whichever part of the question those rules cover.`,
   ].join("\n");
 }
 
