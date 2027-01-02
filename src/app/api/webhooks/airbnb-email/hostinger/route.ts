@@ -11,13 +11,16 @@ import { MAX_BODY_BYTES, PayloadTooLargeError, readBodyWithLimit, respondForPars
  * Hostinger Email mailbox-webhook delivery of Airbnb reservation emails sent to
  * `customerservice@haveninlipa.com` — `POST /api/webhooks/airbnb-email/hostinger`.
  *
- * A DEDICATED route, not a branch of `/api/webhooks/airbnb-email` (the generic/Resend
- * route): Hostinger authenticates with `Authorization: Bearer <secret>`, the exact same
- * HTTP mechanism the generic route's own `AIRBNB_INBOUND_WEBHOOK_SECRET` uses — routing
- * both through one handler would make it impossible to tell which secret a given Bearer
- * token was supposed to be checked against without trying both (and risking one secret
- * ever being accepted in place of the other). See `src/lib/airbnb-hostinger-adapter.ts`
- * for the full locate/fetch/disambiguation design.
+ * This is now the ONLY inbound Airbnb-email webhook route — a prior provider-neutral
+ * route at `POST /api/webhooks/airbnb-email` (with a generic branch and a Resend
+ * branch) was retired 2027-01-02 (never wired to a working forwarding setup; the Owner
+ * replaced it with this Hostinger native mailbox webhook — see DEC-055's Jan 2
+ * addendum). This route was originally kept dedicated rather than a branch of that one
+ * because Hostinger authenticates with `Authorization: Bearer <secret>`, the same HTTP
+ * mechanism that route's own gateway secret used — sharing one handler would have made
+ * it impossible to tell which secret a given Bearer token was supposed to be checked
+ * against without trying both. See `src/lib/airbnb-hostinger-adapter.ts` for the full
+ * locate/fetch/disambiguation design.
  *
  * ── Auth (fails closed) ──────────────────────────────────────────────────────────────
  * `AIRBNB_HOSTINGER_WEBHOOK_SECRET` — unset is `503` (never a skipped check); present but
