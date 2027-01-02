@@ -1,11 +1,11 @@
 /**
  * Hostinger Email mailbox-webhook half of the inbound Airbnb-email pipeline
- * (`src/app/api/webhooks/airbnb-email/hostinger/route.ts`). A dedicated route/module,
- * NOT a branch of the generic webhook route — Hostinger's `Authorization: Bearer
- * <secret>` auth would otherwise be indistinguishable from the generic path's own
- * `AIRBNB_INBOUND_WEBHOOK_SECRET` Bearer check, and from nothing at all on the Resend
- * branch (which is detected by Svix headers, not Bearer). Keeping it a separate route
- * means three independent secrets can never be confused with one another.
+ * (`src/app/api/webhooks/airbnb-email/hostinger/route.ts`) — now the only inbound
+ * Airbnb-email webhook path. A prior provider-neutral route (generic + Resend branches)
+ * was retired 2027-01-02 in favor of this one (DEC-055's Jan 2 addendum); this module
+ * was originally kept a dedicated route rather than a branch of that one because
+ * Hostinger's `Authorization: Bearer <secret>` auth would otherwise have been
+ * indistinguishable from that route's own gateway-secret Bearer check.
  *
  * ── What Hostinger actually sends ───────────────────────────────────────────────────────
  * The `message.received` webhook JSON body carries METADATA ONLY, never raw MIME — a
