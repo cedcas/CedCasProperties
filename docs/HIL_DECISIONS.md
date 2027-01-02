@@ -3862,3 +3862,142 @@ None — additive. Extends DEC-049 (Airbnb email enrichment) and DEC-054 (cron s
 without changing either's decided behavior. The Resend adapter addendum above extends
 this decision's own provider-neutral receiving endpoint with the one provider-specific
 branch its "Implications" section said would come later — no prior behavior changes.
+
+### DKIM fix + Hostinger mailbox webhook addendum (2027-01-02)
+
+Built on branch `fix/airbnb-dkim-hostinger-010227` (from `origin/dev` at `7ef0647`, which
+already contains the provider-neutral webhook and the Resend adapter above). Committed
+locally, not pushed, no PR — merges to `dev` only, same posture as the base decision.
+
+**DKIM fix — a real Airbnb confirmation email's signature does not cover Message-ID.**
+A real Airbnb reservation-confirmation email delivered to the Hostinger mailbox has
+`d=automated.airbnb.com`, `s=s1`, `a=rsa-sha256`, `c=relaxed/relaxed`, and
+`h=content-type:date:from:mime-version:subject:to:cc:content-type:date:from:subject:to`
+— Message-ID is present but NOT in `h=` at all (guest-message emails, `d=express.airbnb.com`,
+are the same shape). The verifier built under the base decision required `Message-ID` to
+be signed whenever present, which rejected this genuine mail. Fixed in
+[src/lib/airbnb-webhook-dkim.ts](../src/lib/airbnb-webhook-dkim.ts):
+
+- `From`, `Subject`, and `Date` must now exist and be signed UNCONDITIONALLY (previously
+  `Message-ID`/`Date` were only required "if present at all," and `Message-ID` was
+  required like `From`/`Subject` whenever present). `Message-ID` is now NEVER required to
+  be signed and is never checked for duplicates — the verifier never trusts it for
+  anything, matching the fact that it's outside Airbnb's own signed header set.
+- The duplicate-header guard is now coverage-based rather than "at most one instance
+  total": for `From`/`Subject`/`Date`, every occurrence actually present in the message
+  must be consumed by a corresponding entry in `h=` (RFC 6376 §3.5's bottom-up rule) — a
+  message may legitimately carry the same header twice, identically (as the real
+  SendGrid-relayed sample does for `content-type`/`date`/`from`/`subject`/`to`), as long
+  as `h=` covers every instance. Only a SURPLUS, unsigned instance is rejected — the
+  original security property (no attacker-injected unsigned duplicate can silently
+  substitute for a signed one) is preserved, just generalized to match real relay
+  behavior instead of assuming exactly one instance per header name.
+- **Dedupe identity for a DKIM-verified delivery is no longer Message-ID.** Since
+  Message-ID isn't required to be signed, it can't be trusted as a stable redelivery
+  identity — an attacker (or a relay) could vary an otherwise byte-identical signed
+  message's Message-ID on every delivery without invalidating the signature, which would
+  have defeated a Message-ID-keyed dedupe. A successful verification now also returns
+  `dedupeKey`: `sha256(b=|bh=)` hex-encoded (the signature value and the signed body hash
+  — both themselves outputs of signing the message's actual signed content, so this key
+  is stable for the same signed message and changes if any signed header or the body
+  changes). This threads through `airbnb-webhook-auth.ts`'s `EmailAuthenticityVerdict`
+  (`dedupeKey` added to the `trusted: true` variant) and is used, via the new
+  `src/lib/airbnb-webhook-respond.ts` (see below), as the `messageId` field passed to
+  `processAirbnbSyncMessage` for any `webhook_dkim`-mode delivery — generic, Resend, or
+  Hostinger, all of which now converge on the SAME dedupe key for the same underlying
+  signed message, even across different providers. **The daily IMAP cron's own dedupe
+  (`direct`/`forwarded` mode, `airbnb-email-imap.ts`/`airbnb-email-sync.ts`) is completely
+  unrelated and UNCHANGED** — it continues keying `ProcessedAirbnbEmail` by the real
+  Message-ID header exactly as before (that mode's authenticity check doesn't depend on
+  this DKIM module at all, so Message-ID's lack of signing there is irrelevant); the two
+  dedupe-key spaces coexist in the same table. Cross-channel convergence to one
+  `GuestStay` for the SAME reservation arriving via different channels/keys still happens
+  entirely through the EXISTING `externalReservationCode` / property+dates matching
+  (`airbnb-email-match.ts`), unchanged by this fix — a changed or attacker-varied
+  Message-ID can no longer create a second `ProcessedAirbnbEmail` row for the same signed
+  content, and even if it somehow did, GuestStay-level matching would still converge it.
+- **DNS: the public-key lookup now explicitly follows a CNAME.** Airbnb's real selectors
+  (`s1._domainkey.automated.airbnb.com`, `s1._domainkey.express.airbnb.com`) are CNAMEs to
+  SendGrid-hosted DKIM key records — the TXT record lives on the CNAME target.
+  `dns.promises.resolveTxt` is expected to follow this transparently in most environments
+  (the recursive resolver bundles the target's TXT record into the same answer), so
+  `lookupPublicKey` now falls back to an EXPLICIT `resolveCname` + `resolveTxt(target)`
+  step whenever the direct query at the selector name comes back empty or fails for a
+  non-transient reason — `node:dns`'s own `resolveCname`, no new dependency. A transient
+  DNS failure anywhere in this chain still surfaces as `temporaryDnsFailure: true`
+  (unchanged fail-open-to-retry posture from the base decision).
+- **Regression coverage**: `airbnb-webhook-dkim.test.ts` gained a sanitized fixture
+  matching the real header/duplicate shape above byte-for-byte in structure (synthetic
+  RSA key generated in the test, synthetic reservation code, no guest PII or real names),
+  proving it verifies successfully; a changed OR duplicated unsigned Message-ID never
+  bypasses dedupe (same `dedupeKey` either way); tampering with Subject or the body still
+  fails; and the CNAME fallback is covered for both an empty direct TXT response and an
+  `ENODATA` error, including permanent-vs-transient classification when the CNAME lookup
+  itself fails. `airbnb-webhook-auth.test.ts` gained coverage that `dedupeKey` propagates
+  on a trusted verdict.
+
+**Hostinger mailbox webhook — a new, dedicated delivery path.** Hostinger Email supports
+a mailbox webhook (`message.received`) on `customerservice@haveninlipa.com`. Added as
+`POST /api/webhooks/airbnb-email/hostinger` (`src/app/api/webhooks/airbnb-email/hostinger/
+route.ts` + `src/lib/airbnb-hostinger-adapter.ts`) — a SEPARATE route, not a third branch
+of the existing `/api/webhooks/airbnb-email`, because Hostinger authenticates with
+`Authorization: Bearer <secret>`, the exact same HTTP mechanism the generic branch's own
+`AIRBNB_INBOUND_WEBHOOK_SECRET` already uses; sharing one handler would make the two
+secrets impossible to distinguish without trying both (and risking one ever being
+accepted for the other).
+
+- **Auth, fail-closed**: `AIRBNB_HOSTINGER_WEBHOOK_SECRET` unset → `503`; present but
+  wrong/missing `Authorization: Bearer` → `401`, checked from headers alone before any
+  body is read (same posture as the generic route).
+- **Payload**: Hostinger's `message.received` event carries metadata only — the
+  published example is `{from, subject, thread_id}`; this module accepts `uid`/`folder`
+  (or `path`)/a message-id field (`messageId`/`message_id`/`id`)/`date` when present but
+  never requires any of them, since they're undocumented and Hostinger could omit or
+  rename them without notice. Any other event type is `200 { outcome: "ignored" }`.
+- **Fetch**: the byte-exact raw RFC822 is fetched without changing the Seen flag via
+  `GET https://api.mail.hostinger.com/api/v1/mailboxes/{mailboxId}/folders/{folder}/
+  messages/{uid}/source` (`Authorization: Bearer <AIRBNB_HOSTINGER_MAIL_API_KEY>`).
+  `AIRBNB_HOSTINGER_MAIL_API_KEY`/`AIRBNB_HOSTINGER_MAILBOX_ID` unset → `503`. Only
+  `https://api.mail.hostinger.com` is ever contacted — a module constant, never derived
+  from request/payload input. The downloaded raw email is independently capped at 4 MiB,
+  same as the request body itself.
+- **Locating the message, never guessing**: if the payload already carries `uid`+
+  `folder`, fetched directly. Otherwise searches `INBOX` (`POST .../messages/search`,
+  filters `subject`/`from`/`since`/`header`/`text`): prefers an exact `header:
+  "Message-Id:<id>"` match when the payload has a message-id field; otherwise matches
+  `from` + exact `subject` among recent (2-day lookback) messages and takes the newest.
+  When more than one candidate ties for newest (identical subject AND date — the
+  ambiguous case the task explicitly calls out), every tied candidate is fetched and run
+  through the SAME cryptographic DKIM/Airbnb-authenticity check
+  (`evaluateInboundEmailAuthenticity`) used everywhere else in this pipeline, and
+  processing proceeds only if EXACTLY ONE candidate turns out genuine — zero or more than
+  one is reported as a retryable `502`, nothing written, rather than guessing which
+  reservation it is. A zero-result search is ALSO treated as retryable, not permanent —
+  Hostinger's search index may simply not have caught up yet with a webhook fired moments
+  earlier. Only a direct-by-UID fetch that itself 404s is a permanent "message genuinely
+  no longer exists there" (`200 { outcome: "ignored" }`, nothing written).
+- **Shared pipeline, extracted**: the DKIM-check → `processAirbnbSyncMessage` →
+  no-PII-response tail, previously private to the generic/Resend route, is now
+  `src/lib/airbnb-webhook-respond.ts`, imported by BOTH that route and this new one — one
+  code path for every provider, not three drifting copies. The `GuestStay`/
+  `ProcessedAirbnbEmail` one-way invariant (DEC-049) and the DKIM-signature-derived
+  dedupe key (above) are identical across all three providers.
+- Does not change the daily IMAP cron's schedule (DEC-054) — purely an additional
+  delivery path feeding the same pipeline.
+- **New env vars, no value recorded here or anywhere in this repo**:
+  `AIRBNB_HOSTINGER_WEBHOOK_SECRET`, `AIRBNB_HOSTINGER_MAIL_API_KEY`,
+  `AIRBNB_HOSTINGER_MAILBOX_ID`. None are set in any Vercel environment yet — until all
+  three are, this route is inert (`503`), same fail-closed posture as every other secret
+  in this decision.
+- **Tests** (all synthetic): `airbnb-hostinger-adapter.test.ts` (bearer auth, payload
+  parsing incl. field-name variants and malformed/missing-event bodies, raw fetch incl.
+  404/error/network/size-cap classification, search response parsing incl. bare-array and
+  wrapper shapes, and the full locate/disambiguate orchestration including the ambiguous-
+  tie DKIM resolution paths) and the route's own test (auth status codes incl.
+  body-never-read-when-unauthenticated, event filtering, missing-config 503s, payload
+  variants, fetch-outcome → HTTP-status mapping, duplicate-delivery idempotency, and a
+  no-PII-in-logs assertion).
+
+**No migration, no schema change, no database or mailbox connection, no call to the real
+Hostinger or Resend API** made by this addendum (tests mock `fetch` and any DNS lookup).
+The daily IMAP cron (DEC-054) remains completely unchanged.
