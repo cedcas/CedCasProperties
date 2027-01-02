@@ -8,7 +8,14 @@
  * haveninlipa.com, kgmid /g/11vcxkyhh4) — `hasMap` and `geo` now point at the
  * exact GBP pin instead of carrying no map reference at all. `telephone` was
  * already identical to the GBP's number (E.164 vs the GBP's PH-formatted
- * display are the same number). No `aggregateRating` is added here: a
+ * display are the same number).
+ *
+ * 2027-01-02: `telephone`/`BUSINESS_PHONE` switched to the new public
+ * customer-service number, +63 966 522 4975 (see docs/HIL_DECISIONS.md
+ * DEC-056) — the Google Business Profile listing itself is an external
+ * system (Owner-only action) and was NOT updated by this change; until
+ * Cedric updates it there, the GBP's own displayed number may still show the
+ * retired +63 906 655 4415. No `aggregateRating` is added here: a
  * business-level rating snapshotted from GBP would drift the moment a new
  * Google review lands, the same staleness DEC-007 exists to prevent for
  * prose — the live number is already one tap away via `hasMap`/Google
@@ -24,7 +31,7 @@ import { SOCIAL_LINK_URLS } from "./social-links";
 
 export const BUSINESS_BASE_URL = process.env.NEXTAUTH_URL || "https://haveninlipa.com";
 
-export const BUSINESS_PHONE = "+639066554415";
+export const BUSINESS_PHONE = "+639665224975";
 
 /** Exact pin for the verified GBP listing ("Haven in Lipa", kgmid /g/11vcxkyhh4). */
 export const GBP_MAP_URL =

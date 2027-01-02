@@ -6,7 +6,7 @@ const BASE_URL = process.env.NEXTAUTH_URL || "https://haveninlipa.com";
 // Business contact number, used to satisfy Google's recommended `telephone`
 // field on VacationRental / LocalBusiness / Organization schemas. Stored in
 // E.164 format.
-const CONTACT_PHONE = "+639066554415";
+const CONTACT_PHONE = "+639665224975";
 
 // Default geo for Lipa City center — used when a property has no explicit
 // coordinates. Both current properties are inside gated villages in Lipa

@@ -7,11 +7,11 @@ describe("maskPii", () => {
   });
 
   it("masks a PH mobile number with +63 prefix", () => {
-    expect(maskPii("call +63 906 655 4415")).toBe("call [phone]");
+    expect(maskPii("call +63 966 522 4975")).toBe("call [phone]");
   });
 
   it("masks a PH mobile number in 09xx local format with no separators", () => {
-    expect(maskPii("text 09066554415 now")).toBe("text [phone] now");
+    expect(maskPii("text 09665224975 now")).toBe("text [phone] now");
   });
 
   it("masks a card-like 16-digit number", () => {

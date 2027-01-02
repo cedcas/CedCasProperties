@@ -286,9 +286,9 @@ export default async function AboutPage() {
                   </a>
                 </li>
                 <li>
-                  <strong>Phone / WhatsApp:</strong>{" "}
-                  <a href="tel:+639066554415" className="text-forest hover:underline">
-                    +63 906 655 4415
+                  <strong>Call / Text:</strong>{" "}
+                  <a href="tel:+639665224975" className="text-forest hover:underline">
+                    +63 966 522 4975
                   </a>
                 </li>
                 <li>
