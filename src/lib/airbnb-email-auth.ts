@@ -32,8 +32,8 @@
  *     infrastructure may strip it), since the forwarder's own authenticated identity is
  *     the actual trust boundary in this mode.
  *
- * `webhook_dkim` (added for the provider-neutral inbound webhook,
- * `src/app/api/webhooks/airbnb-email/route.ts`): the message arrived over HTTP, not
+ * `webhook_dkim` (added for the inbound Airbnb-email webhook, currently
+ * `src/app/api/webhooks/airbnb-email/hostinger/route.ts`): the message arrived over HTTP, not
  * IMAP, so there is no receiving-MTA-added `Authentication-Results` this module can
  * trust the way `direct`/`forwarded` do (an arbitrary HTTP caller could stuff any header
  * text it likes into the body). Instead, the CALLER has already cryptographically

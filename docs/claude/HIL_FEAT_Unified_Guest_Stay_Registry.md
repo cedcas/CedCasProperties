@@ -917,6 +917,34 @@ either. No migration, no schema change, no database/mailbox connection, no call 
 Resend API made by this work (tests mock `fetch` and the `resend` SDK). See DEC-055's own
 "Resend adapter addendum" for the full decision record.
 
+**Resend and the generic inbound endpoint retired in favor of a Hostinger mailbox webhook
+(DEC-055, second Jan 2 addendum, 2027-01-02).** The two paragraphs above are left as the
+historical record of what was built and why, but they no longer describe the current
+system. Since the Resend adapter paragraph above shipped, a separate session added a
+DEDICATED Hostinger Email mailbox-webhook route, `POST /api/webhooks/airbnb-email/hostinger`
+(`src/lib/airbnb-hostinger-adapter.ts`) — not documented in this file when it landed; see
+DEC-055's Hostinger addendum and the "Inbound Webhooks" section of
+[HIL Website Technical Specification.md](../HIL%20Website%20Technical%20Specification.md)
+for its full design. Once that route was live and receiving real Airbnb mail, the Owner
+retired the Resend inbound setup described above (its `in.haveninlipa.com` domain, Resend
+webhook, API key, and DNS records, removed outside this repo) and the provider-neutral
+generic route/branch this section originally built (`POST /api/webhooks/airbnb-email`'s
+generic + Resend branches never reached a reliably working forwarding setup, and the
+Hostinger webhook fully replaced their purpose). Removed from this repo:
+`src/app/api/webhooks/airbnb-email/route.ts` and its test, `src/lib/airbnb-resend-adapter.ts`
+and its test, the `resend` dependency (`svix` was only ever a transitive dependency of
+`resend`, never a direct one), and the `AIRBNB_RESEND_API_KEY`/
+`AIRBNB_RESEND_WEBHOOK_SECRET`/`AIRBNB_INBOUND_WEBHOOK_SECRET` env vars. `src/lib/
+airbnb-webhook-auth.ts` was trimmed to keep only `evaluateInboundEmailAuthenticity`/
+`EmailAuthenticityVerdict` (the DKIM content-authenticity check, still the Hostinger route's
+sole remaining consumer of this module) — the gateway-secret Bearer/HMAC functions it also
+held existed only for the now-deleted generic route and are gone. Every other shared module
+(`airbnb-webhook-adapter.ts`'s parsing, `airbnb-webhook-dkim.ts` including the real-signature
+regression fixture, `airbnb-webhook-respond.ts`'s shared DKIM-check → `processAirbnbSyncMessage`
+→ no-PII-response tail) and the Hostinger route's own URL/auth/behavior/env vars are
+unchanged. The daily IMAP cron (DEC-054) remains the unchanged backup path. No migration, no
+schema change, no database/mailbox connection, no call to any real provider API.
+
 ---
 
 ## 9. Security and privacy requirements

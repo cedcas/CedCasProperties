@@ -4001,3 +4001,69 @@ accepted for the other).
 **No migration, no schema change, no database or mailbox connection, no call to the real
 Hostinger or Resend API** made by this addendum (tests mock `fetch` and any DNS lookup).
 The daily IMAP cron (DEC-054) remains completely unchanged.
+
+### Resend and the generic inbound endpoint retired in favor of the Hostinger native webhook (2027-01-02)
+
+Built on branch `chore/remove-airbnb-resend-010227` (from `origin/dev` at `cbabd5e`, which
+already contains the Hostinger mailbox-webhook addendum above). No migration, no schema
+change, no database or mailbox connection, no call to any real provider API.
+
+**Decision.** Now that the Hostinger native mailbox webhook (above) has been receiving
+Airbnb reservation emails from `customerservice@haveninlipa.com` in real time since 2027-01-02,
+with the daily IMAP cron (DEC-054) unchanged as its backup, the Owner retired the Resend
+inbound setup and the provider-neutral generic inbound endpoint this decision originally
+built:
+
+- **Removed from this repo**: the generic route `POST /api/webhooks/airbnb-email`
+  (`src/app/api/webhooks/airbnb-email/route.ts`, including its Resend branch) and its own
+  test file; `src/lib/airbnb-resend-adapter.ts` and its test file. The forwarding setup that
+  would have fed the generic branch never worked and was never wired to a real provider
+  other than Resend; Resend inbound itself is being decommissioned outside this repo (the
+  `in.haveninlipa.com` domain, its Resend webhook, its Resend API key, and its two DNS
+  records) since the Hostinger webhook fully replaced its purpose.
+- **Removed, now-unused env vars**: `AIRBNB_RESEND_API_KEY`, `AIRBNB_RESEND_WEBHOOK_SECRET`,
+  and `AIRBNB_INBOUND_WEBHOOK_SECRET` (the generic branch's own gateway secret) — removed
+  from Vercel outside this repo; no value for any of them was ever recorded here.
+- **Removed, now-fully-unused dependency**: `resend` (the `svix` package was never a direct
+  dependency of this repo — only a transitive dependency of `resend` — so nothing further to
+  remove there).
+- **Code that stayed, unchanged in URL/auth/behavior**: the Hostinger route
+  (`src/app/api/webhooks/airbnb-email/hostinger/route.ts`) and every shared module it
+  depends on — `src/lib/airbnb-hostinger-adapter.ts`, `src/lib/airbnb-webhook-auth.ts`
+  (trimmed to keep only `evaluateInboundEmailAuthenticity`/`EmailAuthenticityVerdict`, its
+  sole remaining consumer, since `checkBearerAuth`/`hasInboundSignatureHeader`/
+  `checkSignatureAuth`/`verifyInboundGatewaySecret`/`WEBHOOK_SIGNATURE_HEADER` existed only
+  for the now-deleted generic route's own gateway-secret check and Hostinger has always used
+  its own independent `verifyHostingerBearerAuth`), `src/lib/airbnb-webhook-respond.ts`
+  (its `ProviderLabel` type narrowed to `"hostinger"`, the shared DKIM-check →
+  `processAirbnbSyncMessage` → no-PII-response tail otherwise unchanged), and
+  `src/lib/airbnb-webhook-dkim.ts` (untouched, including the sanitized regression fixture
+  for the real Airbnb DKIM signature shape). `src/lib/airbnb-webhook-adapter.ts`'s shared
+  parsing (`parseAirbnbWebhookBody`, `InboundEmailVariant`, `ParsedInboundAirbnbEmail`,
+  `candidates`) is unchanged — still used by the Hostinger adapter. The Hostinger route's own
+  `AIRBNB_HOSTINGER_WEBHOOK_SECRET`/`AIRBNB_HOSTINGER_MAIL_API_KEY`/
+  `AIRBNB_HOSTINGER_MAILBOX_ID` env vars, URL, and auth are untouched.
+- **Test coverage preserved, not dropped**: the DKIM regression fixture for the real Airbnb
+  signature shape (`airbnb-webhook-dkim.test.ts`), the cross-channel dedupe proof
+  (`airbnb-inbound-webhook-dedup.test.ts`), and `evaluateInboundEmailAuthenticity`'s own
+  coverage (trimmed `airbnb-webhook-auth.test.ts`, keeping only that function's tests — the
+  generic route's gateway-secret tests were deleted along with the functions they tested)
+  all still live in their existing shared-module locations and still pass; the Hostinger
+  route's own test (`hostinger/__tests__/route.test.ts`) was already independent of the
+  generic route's test and needed no change.
+- Documentation updated in the same commit: this addendum; the "Inbound Webhooks" section
+  and header of [HIL Website Technical Specification.md](HIL%20Website%20Technical%20Specification.md)
+  now describe only the Hostinger webhook and the daily cron as the current inbound paths;
+  [HIL_FEAT_Unified_Guest_Stay_Registry.md](claude/HIL_FEAT_Unified_Guest_Stay_Registry.md)
+  §8.5 gained a closing addendum; [HIL_PROJECT_STATUS.md](HIL_PROJECT_STATUS.md) updated.
+  Every paragraph above describing the now-removed Resend/generic work (this decision's own
+  "Resend adapter addendum" and the base "Decision"/"Implications" sections) is left as the
+  historical record of what was built and why, unedited.
+
+### Supersedes (this addendum only)
+
+The Resend adapter addendum's own "Implications" (Resend env vars, the generic branch's
+gateway secret) and the base decision's generic-route/`AIRBNB_INBOUND_WEBHOOK_SECRET`
+Implications, to the extent they described code now removed — the code and env vars no
+longer exist. The Hostinger mailbox-webhook addendum above, DEC-054 (daily cron), and every
+other part of this decision are unaffected.

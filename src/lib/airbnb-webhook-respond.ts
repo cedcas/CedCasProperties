@@ -1,11 +1,13 @@
 /**
- * Shared tail end of every inbound Airbnb-email webhook delivery path (generic,
- * `src/app/api/webhooks/airbnb-email/route.ts`; Resend, same route's Resend branch; and
- * Hostinger, `src/app/api/webhooks/airbnb-email/hostinger/route.ts`) — runs the
- * already-parsed email through the existing DKIM content-authenticity check
- * (`evaluateInboundEmailAuthenticity`) and `processAirbnbSyncMessage` (DEC-049), and
- * builds the no-PII response. Extracted to its own module so every provider branch
- * shares exactly one code path for this logic rather than drifting copies.
+ * Shared tail end of every inbound Airbnb-email webhook delivery path (currently
+ * Hostinger only, `src/app/api/webhooks/airbnb-email/hostinger/route.ts` — the
+ * provider-neutral generic route and its Resend branch were retired 2027-01-02, see
+ * DEC-055's Jan 2 addendum) — runs the already-parsed email through the existing DKIM
+ * content-authenticity check (`evaluateInboundEmailAuthenticity`) and
+ * `processAirbnbSyncMessage` (DEC-049), and builds the no-PII response. Extracted to its
+ * own module so every provider shares exactly one code path for this logic rather than
+ * drifting copies — kept as its own module even with a single current caller, in case a
+ * future provider is added again.
  *
  * Dedupe identity for a DKIM-verified delivery is the signature-derived `dedupeKey`
  * (`sha256(b=|bh=)`), NEVER the message's Message-ID — see `airbnb-webhook-dkim.ts`'s
@@ -61,7 +63,7 @@ export async function readBodyWithLimit(req: { body?: ReadableStream<Uint8Array>
   return buf;
 }
 
-export type ProviderLabel = "generic" | "resend" | "hostinger";
+export type ProviderLabel = "hostinger";
 
 /**
  * Runs the already-parsed email through the existing DKIM content-authenticity check and
